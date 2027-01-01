@@ -10,7 +10,7 @@ async function initWasm() {
   if (!wasmPromise) {
     wasmPromise = (async () => {
       const url = new URL('./wasm/microscopicmodels.wasm', self.location);
-      url.searchParams.set('v', '20270101-2');
+      url.searchParams.set('v', '20270101-3');
       const response = await fetch(url, { cache: 'no-store' });
       if (!response.ok) throw new Error(`Failed to load WASM (${response.status})`);
       const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
@@ -83,17 +83,6 @@ function stripCveMarkdown(text) {
     .replace(/\n{3,}/g, '\n\n');
 }
 
-function stripKernelMeta(text) {
-  return text
-    .replace(/^[ \t]*(?:(?:[A-Za-z][A-Za-z-]*-by)|Cc|Link|Fixes|Closes|BugLink|Message-Id|Change-Id|Patchwork):[^\n]*\n?/gim, '')
-    .replace(/<[^<>\s]+@[^<>\s]+>/g, '')
-    .replace(/https?:\/\/\S+/g, '')
-    .replace(/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trimEnd();
-}
-
 async function generate({ modelId, seed, temperature }) {
   const ex = await initWasm();
   const entry = await loadModel(modelId);
@@ -114,10 +103,7 @@ async function generate({ modelId, seed, temperature }) {
     text = text.replace(/^[ \t]*\d+[ \t]+/gm, '');
   } else if (modelId === 'cve300k') {
     text = stripCveMarkdown(text);
-  } else if (modelId === 'kernelcommits300k') {
-    text = stripKernelMeta(text);
   }
-  text = text.replace(/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '').replace(/[ \t]+\n/g, '\n');
   return { text, tokens: Math.max(0, outLen - skip), elapsedMs };
 }
 

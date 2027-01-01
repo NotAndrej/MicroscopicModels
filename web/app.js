@@ -19,6 +19,7 @@ const els = {
   download: document.getElementById('download'),
   sidebar: document.getElementById('sidebar'),
   sidebarToggle: document.getElementById('sidebar-toggle'),
+  kernelWarning: document.getElementById('kernel-warning'),
   welcome: document.getElementById('welcome'),
   result: document.getElementById('result'),
   resultText: document.getElementById('result-text'),
@@ -67,6 +68,10 @@ function preloadCurrent() {
   const model = MODELS[els.type.value];
   if (!model) return;
   send('preload', { modelId: model.id }).catch(() => {});
+}
+
+function updateModelNotice() {
+  els.kernelWarning.hidden = els.type.value !== 'kernel';
 }
 
 function setSidebar(open) {
@@ -195,7 +200,7 @@ function init() {
     showFatal('This browser does not support Web Workers and WebAssembly.');
     return;
   }
-  worker = new Worker('worker.js?v=20270101-2');
+  worker = new Worker('worker.js?v=20270101-3');
   worker.onmessage = handleWorkerMessage;
   worker.onerror = (event) => {
     els.generate.disabled = true;
@@ -216,7 +221,10 @@ function init() {
 }
 
 els.generate.addEventListener('click', onGenerate);
-els.type.addEventListener('change', preloadCurrent);
+els.type.addEventListener('change', () => {
+  updateModelNotice();
+  preloadCurrent();
+});
 els.temperature.addEventListener('blur', readTemperature);
 els.sidebarToggle.addEventListener('click', () => setSidebar(els.sidebar.hidden));
 els.download.addEventListener('click', downloadModel);
@@ -243,4 +251,5 @@ els.copy.addEventListener('click', async () => {
   }, 1400);
 });
 
+updateModelNotice();
 init();
