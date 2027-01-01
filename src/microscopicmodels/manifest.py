@@ -29,6 +29,41 @@ PERMISSIVE_LICENSES = frozenset(
         "Zlib",
     }
 )
+COPYLEFT_LICENSES = frozenset(
+    {
+        "AGPL-1.0",
+        "AGPL-1.0-only",
+        "AGPL-1.0-or-later",
+        "AGPL-3.0",
+        "AGPL-3.0-only",
+        "AGPL-3.0-or-later",
+        "GPL-1.0",
+        "GPL-1.0-only",
+        "GPL-1.0-or-later",
+        "GPL-2.0",
+        "GPL-2.0-only",
+        "GPL-2.0-or-later",
+        "GPL-2.0-with-GCC-exception",
+        "GPL-2.0-with-autoconf-exception",
+        "GPL-2.0-with-bison-exception",
+        "GPL-2.0-with-classpath-exception",
+        "GPL-2.0-with-font-exception",
+        "GPL-3.0",
+        "GPL-3.0-only",
+        "GPL-3.0-or-later",
+        "GPL-3.0-with-GCC-exception",
+        "GPL-3.0-with-autoconf-exception",
+        "LGPL-2.0",
+        "LGPL-2.0-only",
+        "LGPL-2.0-or-later",
+        "LGPL-2.1",
+        "LGPL-2.1-only",
+        "LGPL-2.1-or-later",
+        "LGPL-3.0",
+        "LGPL-3.0-only",
+        "LGPL-3.0-or-later",
+    }
+)
 SHAREALIKE_LICENSES = frozenset(
     {
         "CC-BY-SA-3.0",
@@ -36,11 +71,11 @@ SHAREALIKE_LICENSES = frozenset(
         "CDLA-Sharing-1.0",
         "ODbL-1.0",
     }
-)
+) | COPYLEFT_LICENSES
 SOURCE_AVAILABLE_LICENSES = frozenset({"LicenseRef-MITNC-1.1"})
 ALLOWED_SOURCE_LICENSES = PERMISSIVE_LICENSES | SHAREALIKE_LICENSES | SOURCE_AVAILABLE_LICENSES
-DATASET_LICENSES = frozenset({"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "ODC-By-1.0"})
-SHAREALIKE_DATASET_LICENSES = frozenset({"CC-BY-SA-4.0"})
+DATASET_LICENSES = frozenset({"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "ODC-By-1.0"}) | COPYLEFT_LICENSES
+SHAREALIKE_DATASET_LICENSES = frozenset({"CC-BY-SA-4.0"}) | COPYLEFT_LICENSES
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _CHUNK = 1 << 20

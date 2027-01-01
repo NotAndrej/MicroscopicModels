@@ -76,6 +76,33 @@ def test_validate_allows_sharealike_under_sharealike_dataset(tmp_path: Path) -> 
     assert lock["dataset"]["license"] == "CC-BY-SA-4.0"
 
 
+@pytest.mark.parametrize(
+    "gpl_id",
+    ["GPL-2.0-only", "GPL-3.0-or-later", "LGPL-2.1-only", "AGPL-3.0-only"],
+)
+def test_validate_allows_gpl_under_sharealike_dataset(tmp_path: Path, gpl_id: str) -> None:
+    dataset_dir = make_dataset(
+        tmp_path,
+        {"raw/a.txt": b"hello\n"},
+        source_license=gpl_id,
+        dataset_license="CC-BY-SA-4.0",
+    )
+    lock = validate_manifest(dataset_dir / "manifest.yaml")
+    assert lock["sources"][0]["license"] == gpl_id
+
+
+def test_validate_allows_gpl_dataset_with_gpl_source(tmp_path: Path) -> None:
+    dataset_dir = make_dataset(
+        tmp_path,
+        {"raw/a.txt": b"hello\n"},
+        source_license="GPL-2.0-only",
+        dataset_license="GPL-2.0-only",
+    )
+    lock = validate_manifest(dataset_dir / "manifest.yaml")
+    assert lock["dataset"]["license"] == "GPL-2.0-only"
+    assert lock["sources"][0]["license"] == "GPL-2.0-only"
+
+
 def test_validate_accepts_source_available_mitnc(tmp_path: Path) -> None:
     dataset_dir = make_dataset(
         tmp_path, {"raw/a.txt": b"hello\n"}, source_license="LicenseRef-MITNC-1.1"
