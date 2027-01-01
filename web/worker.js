@@ -4,7 +4,7 @@ const modelCache = new Map();
 
 const MAX_NEW_TOKENS = 10000;
 const TOP_P = 0.9;
-const STOP_MODES = { cve300k: 2, licenses300k: 1, se300k: 3 };
+const STOP_MODES = { cve300k: 2, licenses300k: 1, se300k: 3, bible300k: 4 };
 
 async function initWasm() {
   if (!wasmPromise) {
@@ -68,6 +68,20 @@ function ensureLoaded(ex, modelId, entry) {
   activeModelId = modelId;
 }
 
+function stripCveMarkdown(text) {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/\[([^\]\n]+)\]\([^)\n]*\)?/g, '$1')
+    .replace(/^[ \t]*#{1,6}[ \t]*/gm, '')
+    .replace(/^[ \t]*[*+-][ \t]+/gm, '')
+    .replace(/^[ \t]*([-*_])\1{2,}[ \t]*$/gm, '')
+    .replace(/`/g, '')
+    .replace(/\*\*/g, '')
+    .replace(/\*/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n');
+}
+
 async function generate({ modelId, seed, temperature }) {
   const ex = await initWasm();
   const entry = await loadModel(modelId);
@@ -83,7 +97,12 @@ async function generate({ modelId, seed, temperature }) {
   if (outLen < 0) throw new Error(`Generation failed: ${wasmError(ex)}`);
   const skip = Math.min(prompt.length, entry.config.architecture.max_seq_len);
   const bytes = new Uint8Array(ex.memory.buffer, ex.mm_output_ptr(), outLen);
-  const text = new TextDecoder('utf-8').decode(bytes);
+  let text = new TextDecoder('utf-8').decode(bytes);
+  if (modelId === 'bible300k') {
+    text = text.replace(/^[ \t]*\d+[ \t]+/gm, '');
+  } else if (modelId === 'cve300k') {
+    text = stripCveMarkdown(text);
+  }
   return { text, tokens: Math.max(0, outLen - skip), elapsedMs };
 }
 

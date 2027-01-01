@@ -2,6 +2,7 @@ const MODELS = {
   cve: { id: 'cve300k', label: 'CVE' },
   license: { id: 'licenses300k', label: 'License' },
   se: { id: 'se300k', label: 'Super User' },
+  bible: { id: 'bible300k', label: 'Bible' },
 };
 
 const DEFAULT_TEMPERATURE = 0.8;

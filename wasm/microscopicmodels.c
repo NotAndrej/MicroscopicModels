@@ -533,13 +533,20 @@ EXPORT int mm_generate(int prompt_len, int max_new_tokens, u32 seed, f32 tempera
 
       if (stop_mode != 0) {
         int gen_len = n_tokens - base_len;
-        if (n_tokens >= 4 && output_buf[n_tokens - 1] == '\n' && output_buf[n_tokens - 2] == '\n') {
-          if (ends_sentence(output_buf, n_tokens - 2)) {
-            last_good_para = n_tokens;
-            int min_gen = stop_mode == 1 ? 200 : (stop_mode == 2 ? 700 : 300);
-            if (gen_len >= min_gen) {
-              stop_early = 1;
-            }
+        int line_end = 0;
+        int content_len = 0;
+        if (stop_mode == 4) {
+          line_end = n_tokens >= 2 && output_buf[n_tokens - 1] == '\n';
+          content_len = n_tokens - 1;
+        } else {
+          line_end = n_tokens >= 4 && output_buf[n_tokens - 1] == '\n' && output_buf[n_tokens - 2] == '\n';
+          content_len = n_tokens - 2;
+        }
+        if (line_end && ends_sentence(output_buf, content_len)) {
+          last_good_para = n_tokens;
+          int min_gen = stop_mode == 1 ? 200 : (stop_mode == 2 ? 700 : 300);
+          if (gen_len >= min_gen) {
+            stop_early = 1;
           }
         }
         if (stop_mode == 2 && !stop_early && gen_len >= 200) {
