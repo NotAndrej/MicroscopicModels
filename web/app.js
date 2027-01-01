@@ -3,7 +3,7 @@ const MODELS = {
   license: { id: 'licenses300k', label: 'License' },
   se: { id: 'se300k', label: 'Super User' },
   bible: { id: 'bible300k', label: 'Bible' },
-  rfc: { id: 'rfc300k', label: 'RFC' },
+  rfc: { id: 'rfc300k', label: 'IETF RFC' },
 };
 
 const DEFAULT_TEMPERATURE = 0.8;
