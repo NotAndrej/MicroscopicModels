@@ -21,6 +21,8 @@ typedef double f64;
 
 #define EXPORT __attribute__((visibility("default")))
 
+extern void mm_progress(int tokens);
+
 static u8 model_buf[MODEL_CAP] __attribute__((aligned(16)));
 static u8 prompt_buf[PROMPT_CAP];
 static u8 output_buf[OUTPUT_CAP];
@@ -544,6 +546,7 @@ EXPORT int mm_generate(int prompt_len, int max_new_tokens, u32 seed, f32 tempera
       output_buf[n_tokens++] = (u8)nxt;
       generated++;
       space_run = (nxt == ' ') ? space_run + 1 : 0;
+      if (generated == 1 || (generated % 16) == 0) mm_progress(generated);
 
       if (stop_mode != 0) {
         int gen_len = n_tokens - base_len;

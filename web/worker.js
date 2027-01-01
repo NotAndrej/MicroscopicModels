@@ -1,5 +1,6 @@
 let wasmPromise = null;
 let activeModelId = null;
+let progressHandler = null;
 const modelCache = new Map();
 
 const MAX_NEW_TOKENS = 10000;
@@ -10,10 +11,17 @@ async function initWasm() {
   if (!wasmPromise) {
     wasmPromise = (async () => {
       const url = new URL('./wasm/microscopicmodels.wasm', self.location);
-      url.searchParams.set('v', '20270101-3');
+      url.searchParams.set('v', '20270101-4');
       const response = await fetch(url, { cache: 'no-store' });
       if (!response.ok) throw new Error(`Failed to load WASM (${response.status})`);
-      const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
+      const imports = {
+        env: {
+          mm_progress: (tokens) => {
+            if (progressHandler) progressHandler(tokens);
+          },
+        },
+      };
+      const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), imports);
       return instance.exports;
     })();
   }
@@ -83,7 +91,7 @@ function stripCveMarkdown(text) {
     .replace(/\n{3,}/g, '\n\n');
 }
 
-async function generate({ modelId, seed, temperature }) {
+async function generate({ id, modelId, seed, temperature }) {
   const ex = await initWasm();
   const entry = await loadModel(modelId);
   ensureLoaded(ex, modelId, entry);
@@ -93,7 +101,15 @@ async function generate({ modelId, seed, temperature }) {
   const temp = Number.isFinite(temperature) ? temperature : 0.8;
   const stopMode = STOP_MODES[modelId] || 0;
   const started = performance.now();
-  const outLen = ex.mm_generate(prompt.length, MAX_NEW_TOKENS, seed, temp, TOP_P, 0, stopMode);
+  progressHandler = (tokens) => {
+    self.postMessage({ id, progress: true, tokens, elapsedMs: performance.now() - started });
+  };
+  let outLen;
+  try {
+    outLen = ex.mm_generate(prompt.length, MAX_NEW_TOKENS, seed, temp, TOP_P, 0, stopMode);
+  } finally {
+    progressHandler = null;
+  }
   const elapsedMs = performance.now() - started;
   if (outLen < 0) throw new Error(`Generation failed: ${wasmError(ex)}`);
   const skip = Math.min(prompt.length, entry.config.architecture.max_seq_len);

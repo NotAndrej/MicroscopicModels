@@ -23,6 +23,7 @@ const els = {
   welcome: document.getElementById('welcome'),
   result: document.getElementById('result'),
   resultText: document.getElementById('result-text'),
+  resultStats: document.getElementById('result-stats'),
   copy: document.getElementById('copy'),
 };
 
@@ -33,14 +34,14 @@ let ready = false;
 let busy = false;
 let currentText = '';
 
-function send(action, payload = {}) {
+function send(action, payload = {}, onProgress = null) {
   return new Promise((resolve, reject) => {
     if (!worker) {
       reject(new Error('Worker unavailable'));
       return;
     }
     const id = ++nextId;
-    pending.set(id, { resolve, reject });
+    pending.set(id, { resolve, reject, onProgress });
     worker.postMessage({ id, action, ...payload });
   });
 }
@@ -49,6 +50,10 @@ function handleWorkerMessage(event) {
   const msg = event.data;
   const entry = pending.get(msg.id);
   if (!entry) return;
+  if (msg.progress) {
+    if (entry.onProgress) entry.onProgress(msg);
+    return;
+  }
   pending.delete(msg.id);
   if (msg.ok) entry.resolve(msg);
   else entry.reject(new Error(msg.error || 'Unknown worker error'));
@@ -99,6 +104,12 @@ function readSeed() {
   return value;
 }
 
+function updateStats(tokens, elapsedMs) {
+  const seconds = elapsedMs / 1000;
+  const rate = seconds > 0 ? tokens / seconds : 0;
+  els.resultStats.textContent = `${Math.max(0, Math.round(tokens)).toLocaleString()} tokens · ${rate.toFixed(1)} tok/s`;
+}
+
 function showLoading() {
   currentText = '';
   els.welcome.hidden = true;
@@ -106,6 +117,8 @@ function showLoading() {
   els.copy.hidden = true;
   els.resultText.className = 'result-text loading';
   els.resultText.textContent = 'generating';
+  els.resultStats.hidden = false;
+  updateStats(0, 0);
 }
 
 function showResult(res) {
@@ -114,6 +127,8 @@ function showResult(res) {
   currentText = res.text;
   els.copy.hidden = false;
   els.copy.textContent = 'Copy';
+  els.resultStats.hidden = false;
+  updateStats(res.tokens, res.elapsedMs);
 }
 
 function showError(message) {
@@ -121,6 +136,7 @@ function showError(message) {
   els.welcome.hidden = true;
   els.result.hidden = false;
   els.copy.hidden = true;
+  els.resultStats.hidden = true;
   els.resultText.className = 'result-text error';
   els.resultText.textContent = message || 'Generation failed.';
 }
@@ -178,7 +194,11 @@ async function onGenerate() {
   setBusy(true);
   showLoading();
   try {
-    const res = await send('generate', { modelId: model.id, seed, temperature });
+    const res = await send(
+      'generate',
+      { modelId: model.id, seed, temperature },
+      (progress) => updateStats(progress.tokens, progress.elapsedMs),
+    );
     showResult(res);
   } catch (err) {
     showError(err && err.message ? err.message : String(err));
@@ -191,6 +211,7 @@ function showFatal(message) {
   els.welcome.hidden = true;
   els.result.hidden = false;
   els.copy.hidden = true;
+  els.resultStats.hidden = true;
   els.resultText.className = 'result-text error';
   els.resultText.textContent = message;
 }
@@ -200,7 +221,7 @@ function init() {
     showFatal('This browser does not support Web Workers and WebAssembly.');
     return;
   }
-  worker = new Worker('worker.js?v=20270101-3');
+  worker = new Worker('worker.js?v=20270101-4');
   worker.onmessage = handleWorkerMessage;
   worker.onerror = (event) => {
     els.generate.disabled = true;

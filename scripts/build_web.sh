@@ -6,6 +6,7 @@ CC="${CLANG:-clang}"
 
 "$CC" --target=wasm32 -O3 -nostdlib \
   -Wl,--no-entry \
+  -Wl,--allow-undefined \
   -Wl,--export-memory \
   -Wl,--initial-memory=8388608 \
   -Wl,-z,stack-size=1048576 \
