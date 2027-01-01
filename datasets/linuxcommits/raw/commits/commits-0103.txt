@@ -1,0 +1,4170 @@
+iio: imu: inv_mpu6050: fix swapped accel and gyro startup times
+
+struct inv_mpu6050_hw declares startup_time as { accel, gyro }, but
+every entry of hw_info[] initializes it positionally as
+{ *_GYRO_STARTUP_TIME, *_ACCEL_STARTUP_TIME }, so the two values are
+swapped for all chips.
+
+inv_mpu6050_switch_engine() waits for startup_time.gyro after enabling
+the gyroscope, so it waits for the accelerometer startup time instead,
+e.g. 20 ms instead of 60 ms on MPU6050 and 20 ms instead of 100 ms on
+ICM20602, and the first gyroscope samples can be read before the sensor
+has settled. Enabling only the accelerometer waits longer than needed.
+
+Use designated initializers, so each value is assigned to the member it
+is named after.
+
+Fixes: e46a36d92da0 ("Add startup time for each chip using inv_mpu6050 driver")
+Signed-off-by: Arnav Kapoor <kapoorarnav43@gmail.com>
+Acked-by: Jean-Baptiste Maneyrol <jean-baptiste.maneyrol@tdk.com>
+Cc: stable@vger.kernel.org
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: imu: inv_mpu6050: fix magnetometer scale of Y and Z axes
+
+inv_mpu_magn_get_scale() returns st->magn_raw_to_gauss[chan->address],
+where magn_raw_to_gauss[] holds one coefficient per axis, computed in
+inv_magn_init() from the per-axis factory sensitivity adjustment values
+(ASAX, ASAY, ASAZ) of the AK8975/AK8963 magnetometer.
+
+However INV_MPU9X50_MAGN_CHAN() never sets .address, so it is 0 for all
+three magnetometer channels. As a result the Y and Z channels report the
+scale computed from the X axis adjustment value, and userspace scales
+the Y and Z readings with the wrong per-axis calibration.
+
+Set .address to the axis index (0 for X, 1 for Y, 2 for Z) in the
+channel macro, matching the order used to fill magn_raw_to_gauss[].
+
+Fixes: b1392de06184 ("iio: imu: inv_mpu6050: add MPU925x magnetometer support")
+Signed-off-by: Arnav Kapoor <kapoorarnav43@gmail.com>
+Acked-by: Jean-Baptiste Maneyrol <jean-baptiste.maneyrol@tdk.com>
+Cc: stable@vger.kernel.org
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: proximity: hx9023s: Allocate trigger before requesting IRQ
+
+An IRQ handler that already read trigger_enabled can poll data->trig
+after buffer disable. Detaching the virtual IRQ does not join this
+physical IRQ, and trigger deselection can drop the consumer reference.
+Devres may then free the trigger before joining the handler.
+
+Allocate the trigger before requesting the IRQ so devres joins the
+handler before dropping the allocation reference.
+
+This issue was identified as part of our ongoing research while
+reviewing kernel code.
+
+Fixes: 60df548277b7 ("iio: proximity: Add driver support for TYHX's HX9023S capacitive proximity sensor")
+Co-developed-by: Ijae Kim <ae878000@gmail.com>
+Signed-off-by: Ijae Kim <ae878000@gmail.com>
+Signed-off-by: Myeonghun Pak <mhun512@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Cc: stable@vger.kernel.org
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: adxl345: select IIO_BUFFER and IIO_KFIFO_BUF
+
+Since the addition of FIFO watermark support, adxl345_core.c calls
+devm_iio_kfifo_buffer_setup() and iio_push_to_buffers(), but the
+ADXL345 Kconfig entry does not select IIO_BUFFER and IIO_KFIFO_BUF.
+Building with CONFIG_ADXL345_I2C=y and CONFIG_IIO_BUFFER=n fails to
+link:
+
+  ld: drivers/iio/accel/adxl345_core.o: in function `adxl345_irq_handler':
+  adxl345_core.c:(.text+0x145c): undefined reference to `iio_push_to_buffers'
+  ld: drivers/iio/accel/adxl345_core.o: in function `adxl345_core_probe':
+  adxl345_core.c:(.text+0x1db6): undefined reference to `devm_iio_kfifo_buffer_setup_ext'
+
+Add the missing selects on the hidden ADXL345 core symbol, as done for
+ADXL367, ADXL372 and ADXL380, so both the I2C and SPI front-ends are
+covered.
+
+Fixes: cf04212d1fe7 ("iio: accel: adxl345: add FIFO with watermark events")
+Signed-off-by: Alexis Bouzigues <BouziguesAlexis@JohnDeere.com>
+Tested-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: imu: kmx61: reject duplicate event disable
+
+The IIO core does not filter duplicate writes to the event enable
+attribute. kmx61_write_event_config() already ignores repeated enable
+requests, but a repeated disable request still calls
+kmx61_set_power_state(data, false, KMX61_ACC), dropping a runtime PM
+reference that was not acquired for this request. This can underflow the
+runtime PM usage count and trigger a "Runtime PM usage count underflow"
+warning.
+
+Return early when the requested state already matches ev_enable_state.
+
+Fixes: fd3ae7a9f21c ("iio: imu: kmx61: Add support for any motion trigger")
+Signed-off-by: Jiale Yao <yaojiale02@163.com>
+Cc: stable@vger.kernel.org
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: gyro: bmg160: reject duplicate event disable
+
+The IIO core does not filter duplicate writes to the event enable
+attribute. bmg160_write_event_config() already ignores repeated enable
+requests, but a repeated disable request still calls
+bmg160_set_power_state(data, false), dropping a runtime PM reference
+that was not acquired for this request. This can underflow the runtime
+PM usage count and trigger a "Runtime PM usage count underflow" warning.
+
+Return early when the requested state already matches ev_enable_state.
+
+Fixes: 22b46c45fb9b ("iio:gyro:bmg160 Gyro Sensor driver")
+Signed-off-by: Jiale Yao <yaojiale02@163.com>
+Cc: stable@vger.kernel.org
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+kernfs: avoid READ_ONCE() on a kgid_t in kernfs_new_node()
+
+kernfs_new_node() reads the parent's gid with READ_ONCE(attrs->ia_gid).
+That gid is a kgid_t, which is a struct.
+
+On SMP alpha, READ_ONCE() ends by casting the value it loaded back to
+the type of its argument. Here that is a cast from a struct to the same
+struct. GCC accepts that as an extension, but ISO C does not allow a
+cast to or from a struct type, so sparse warns:
+
+  fs/kernfs/dir.c:751:31: sparse: sparse: cast to non-scalar
+  fs/kernfs/dir.c:751:31: sparse: sparse: cast from non-scalar
+
+Read the gid_t inside the kgid_t instead, and wrap it back up with
+KGIDT_INIT(). This is still a single marked load of the same four bytes.
+
+There is no functional change. With GCC 12 for alpha (the config from
+the report) and GCC 14 for x86-64 (with and without KCSAN),
+fs/kernfs/dir.o has the same object code before and after this change.
+
+Fixes: 81bdc85b4c08 ("kernfs: fix up the unlocked attribute reads on the creation paths")
+Reported-by: kernel test robot <lkp@intel.com>
+Closes: https://lore.kernel.org/oe-kbuild-all/202610261608.vItiXCGW-lkp@intel.com/
+Signed-off-by: Shakeel Butt <shakeel.butt@linux.dev>
+Acked-by: Tejun Heo <tj@kernel.org>
+Link: https://patch.msgid.link/20261027143247.3537239-1-shakeel.butt@linux.dev
+Signed-off-by: Danilo Krummrich <dakr@kernel.org>
+
+ASoC: kirkwood: kirkwood-i2s: Disable clocks in reverse order in remove()
+
+Disable the internal clock before the external one in
+kirkwood_i2s_dev_remove(), matching the reverse order of enabling and
+the error path in kirkwood_i2s_dev_probe().
+
+No functional change intended.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261026105835.19052-6-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: kirkwood: kirkwood-i2s: Disable extclk on internal clk error
+
+kirkwood_i2s_dev_probe() enables the external clock before the
+internal clock. If enabling the internal clock fails, the probe
+returns directly, leaving the external clock enabled.
+
+Jump to err_clk to disable the external clock on failure. Also reorder
+the error path to disable the clocks in reverse order of enabling,
+allowing the error labels to fall through.
+
+Fixes: 4523817d51bc ("ASoC: kirkwood: fix external clock probe defer")
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261026105835.19052-5-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: kirkwood: kirkwood-i2s: Check return value of clk_prepare_enable()
+
+kirkwood_i2s_dev_probe() ignores the return value of
+clk_prepare_enable() when enabling the external clock.
+
+If enabling the clock fails, the driver still selects the external
+clock DAI configuration and may later call clk_disable_unprepare()
+on a clock that was never successfully enabled, triggering an
+unbalanced disable warning.
+
+Check the return value and fail probe if enabling the clock fails.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261026105835.19052-4-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: kirkwood: kirkwood-i2s: Improve error handling in probe
+
+Use dev_err_probe() to report clock acquisition errors.
+
+Remove the redundant error message when snd_soc_register_component()
+fails. The errors handled here are already reported deeper in the
+call chain, so the additional dev_err() call is unnecessary.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261026105835.19052-3-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: kirkwood: kirkwood-i2s: Fix error handling for resource mapping
+
+Return the actual error code from devm_platform_ioremap_resource_byname()
+instead of always returning -ENOMEM when resource mapping fails.
+
+This preserves the original error code, allowing callers to identify
+the actual cause of the failure.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261026105835.19052-2-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+iio: light: veml6031x00: annotate the event enable helpers
+
+veml6031x00_event_enable() and veml6031x00_event_disable() call
+veml6031x00_set_interrupt(), which needs irq_lock held. Their only
+caller holds it, so mark both __must_hold(&data->irq_lock).
+
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Reviewed-by: Javier Carrasco <javier.carrasco.cruz@gmail.com>
+Tested-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: opt3001: mark the interrupt handler __context_unsafe
+
+opt3001_irq() takes opt->lock only when ok_to_ignore_lock is false, and
+releases it under the same test. Context analysis does not follow a
+lock taken and released on a condition, so mark the handler
+__context_unsafe().
+
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Tested-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: buffer-dma: annotate the queue lock helpers
+
+iio_dma_buffer_lock_queue() and iio_dma_buffer_unlock_queue() take and
+release the queue lock for the core. Annotate them with that lock so
+context analysis checks them.
+
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Tested-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: meson_saradc: annotate the lock helpers
+
+meson_sar_adc_lock() returns 0 with priv->lock held, and
+meson_sar_adc_unlock() releases it. Annotate both so context analysis
+follows the lock into the callers. Only indio_dev is in scope in the
+annotation, so the lock is reached through iio_priv().
+
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Tested-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: kionix-kx022a: annotate the lock helpers
+
+kx022a_turn_off_lock() returns with data->mutex held when it succeeds,
+and kx022a_turn_on_unlock() releases it. Annotate both so context
+analysis follows the lock into the callers.
+
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Reviewed-by: Matti Vaittinen <mazziesaccount@gmail.com>
+Tested-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: core: mark the mode lock helpers __context_unsafe
+
+__iio_dev_mode_lock() and __iio_dev_mode_unlock() are declared to take
+and release indio_dev, a token for the mode lock, because the mutex
+itself is private to the core. Their bodies take and release the mutex
+instead, which context analysis reports once it is on for the core.
+Mark both definitions __context_unsafe().
+
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Tested-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: core: annotate the conditional mode claims
+
+iio_device_claim_direct() and iio_device_try_claim_buffer_mode() hold
+the mode lock only when they return true, but carry no annotation. With
+context analysis on, each caller that releases the claim is reported
+for releasing a lock it never took.
+
+Mark both __cond_acquires(true, indio_dev), the token that
+__iio_dev_mode_lock() acquires. Sparse no longer reads these
+annotations, so drop the comment about it.
+
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Tested-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: qcom-spmi-adc5-gen3: fix lock annotations on mutex helpers
+
+Since commit 5b63d0ae94cc ("compiler-context-analysis: Remove Sparse
+support"), __acquires() and __releases() only feed context analysis.
+Their argument is parsed before the function body, where only dev is in
+scope, so with analysis enabled for this file the build fails:
+
+  error: use of undeclared identifier 'adc'
+
+Name the lock through dev, the same way the bodies find it. The analysis
+then also checks that the helpers really take and drop it.
+
+Suggested-by: Bart Van Assche <bvanassche@acm.org>
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Tested-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+staging: iio: impedance-analyzer: ad5933: use devm_mutex_init()
+
+Replace mutex_init() with devm_mutex_init() in ad5933_probe() and
+check its return value. The driver already uses devm_* helpers for its
+other resources and has no remove() callback, so this ensures the
+mutex is destroyed automatically on teardown when mutex debugging is
+enabled.
+
+No functional change intended. Compile-tested only.
+
+Signed-off-by: Nithishvelan M <mnithishvelan@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ltc2497: add LTC2493 support
+
+The LTC2493 is the 4-channel member of the LTC2499 family: 4 single-ended
+inputs or 2 differential pairs, 24-bit result, and the same command
+format, internal PTAT temperature sensor, 2x speed mode and line-frequency
+rejection as the LTC2499.
+
+Datasheet: https://www.analog.com/media/en/technical-documentation/data-sheets/2493fe.pdf
+Signed-off-by: Andrei Stancovici <andrei.stancovici@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ltc2497: select the channel set per device
+
+Ahead of adding a part with a different channel map, describe each
+layout as a channel set in the core and let chip_info point at the one
+its part uses. Probe takes the channel array and its length from there
+instead of picking a table and trimming the count itself.
+
+No functional change.
+
+Signed-off-by: Andrei Stancovici <andrei.stancovici@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ltc2497: add FA/FB line-frequency rejection selection
+
+The LTC2499 can suppress mains interference at 50Hz, 60Hz, or
+simultaneously at both, which is the power-up default. Expose the
+selection through filter_mode and filter_mode_available. It applies to
+voltage and temperature conversions alike, so the attribute is
+device-wide.
+
+The rejection mode also sets the conversion time and the output rate, so
+both are now tracked per mode. 50Hz-only rejection takes up to 163.5 ms
+at 1x, which the previous 150 ms budget did not cover; a read in that
+mode could reprogram the device mid-conversion and fail with -EIO.
+
+Datasheet: https://www.analog.com/media/en/technical-documentation/data-sheets/2499fa.pdf
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Andrei Stancovici <andrei.stancovici@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: adc: lltc,ltc2497: add LTC2493 support
+
+The LTC2493 is a 24-bit delta-sigma ADC with 4 single-ended or 2
+differential inputs and an I2C interface. Its channel map matches no
+part already listed, so it gets its own compatible rather than a
+fallback; no new property is needed.
+
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Andrei Stancovici <andrei.stancovici@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: add AS7343 multi-spectral sensor driver
+
+Add a driver for the AMS AS7343 14-channel multi-spectral sensor.
+
+The AS7343 is a 14-channel spectral sensor featuring 11 visible
+channels, 1 near-infrared channel, 1 clear channel (VIS), and 1
+flicker detection channel.
+
+The driver exposes 12 spectral channels (11 visible light and 1
+near-infrared) via sysfs. Runtime PM is implemented to stop
+measurements and enter SLEEP state when the device is suspended
+or torn down.
+
+Future patches will add configurable gain and integration time,
+interrupt support, buffered reads, VIS channel, and flicker
+detection.
+
+Datasheet: https://look.ams-osram.com/m/5f2d27fff9a874d2/original/AS7343-14-Channel-Multi-Spectral-Sensor.pdf
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Chang Yu <marcus.yu.56@gmail.com>
+Reviewed-by: Jose A. Perez de Azpillaga <azpijr@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: light: add as7343
+
+Add binding for AMS AS7343 which is a 14-channel multi-spectral sensor
+with i2c address of 0x39.
+
+The GPIO pin is not described because the datasheet does not document
+how to use it for hardware synchronization at all. The GPIO register
+also has no mode-select bit to isolate the pin from the chip's
+internal control logic. Exposing it as a generic GPIO could result
+in kernel writes being overwritten by internal logic.
+
+Datasheet: https://look.ams-osram.com/m/5f2d27fff9a874d2/original/AS7343-14-Channel-Multi-Spectral-Sensor.pdf
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Chang Yu <marcus.yu.56@gmail.com>
+Reviewed-by: Jose A. Perez de Azpillaga <azpijr@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: imu: inv_mpu6050: validate ACPI object types in asus_acpi_get_sensor_info()
+
+asus_acpi_get_sensor_info() iterates through a nested ACPI package
+structure without checking types at either level.  The outer object
+returned by acpi_evaluate_object() and each inner element must be
+validated as ACPI_TYPE_PACKAGE before accessing their package.count
+and package.elements members.
+
+Use acpi_evaluate_object_typed() to validate the outer object type
+at evaluation time.  Add a type check for each inner element before
+accessing its package contents.  Also replace kfree() with
+ACPI_FREE() for the ACPI-allocated buffer.
+
+Signed-off-by: Tristan Madani <tristan@talencesecurity.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: cm32181: validate ACPI object type in cm32181_acpi_get_cpm()
+
+cm32181_acpi_get_cpm() accesses cpm->package.count and
+cpm->package.elements without checking that the returned ACPI object
+is of type ACPI_TYPE_PACKAGE.  If firmware returns a different type,
+the package union members alias onto unrelated data.
+
+Use acpi_evaluate_object_typed() to request an ACPI_TYPE_PACKAGE
+directly, so the ACPI core validates the type before returning.
+Also replace kfree() with ACPI_FREE() for the ACPI-allocated buffer.
+
+Signed-off-by: Tristan Madani <tristan@talencesecurity.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+staging: iio: frequency: ad9832: use devm_mutex_init()
+
+Replace mutex_init() with devm_mutex_init() in ad9832_probe() and
+check its return value. The driver already uses devm_* helpers for
+its other resources and has no remove() callback, so this ensures
+the mutex is destroyed automatically on teardown when mutex
+debugging is enabled.
+
+No functional change intended. Compile-tested only.
+
+Signed-off-by: Nithishvelan M <mnithishvelan@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+staging: iio: impedance-analyzer: ad5933: use guard(mutex) in ad5933_show()
+
+Use guard(mutex) to automatically manage the state lock in
+ad5933_show(). This simplifies the function by allowing direct returns
+from each switch case, eliminating the mutable return variables and
+manual mutex_unlock() calls.
+
+Signed-off-by: Nithishvelan M <mnithishvelan@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: rcar-gyroadc: Discard pm_runtime_put_autosuspend() return values
+
+This driver propagates the return value of pm_runtime_put_autosuspend(),
+which is not particularly useful.
+
+Returning an error code from pm_runtime_put_autosuspend() merely means
+that it has not queued up a timer or work item to check whether or not
+the device can be suspended and there are many perfectly valid
+situations in which that can happen, like after writing "on" to the
+device's runtime PM "control" attribute in sysfs for one example.
+
+For this reason, modify this driver to simply discard the
+pm_runtime_put_autosuspend() return value.
+
+This will facilitate a planned change of the
+pm_runtime_put_autosuspend() return type to void in the future, similar
+to commit 3afd8df02433 ("PM: runtime: Change pm_runtime_put() return
+type to void").
+
+Signed-off-by: Brian Norris <briannorris@chromium.org>
+Reviewed-by: Geert Uytterhoeven <geert+renesas@glider.be>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ti-ads1015: Discard pm_runtime_put_autosuspend() return values
+
+This driver propagates the return value of pm_runtime_put_autosuspend(),
+which is not particularly useful.
+
+Returning an error code from pm_runtime_put_autosuspend() merely means
+that it has not queued up a timer or work item to check whether or not
+the device can be suspended and there are many perfectly valid
+situations in which that can happen, like after writing "on" to the
+device's runtime PM "control" attribute in sysfs for one example.
+
+For this reason, modify this driver to simply discard the
+pm_runtime_put_autosuspend() return value. Inline
+ads1015_set_power_state() while we're at it, since its behavior is now
+the same with and without CONFIG_PM, and it is otherwise trivial.
+
+This will facilitate a planned change of the
+pm_runtime_put_autosuspend() return type to void in the future, similar
+to commit 3afd8df02433 ("PM: runtime: Change pm_runtime_put() return
+type to void").
+
+Signed-off-by: Brian Norris <briannorris@chromium.org>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: chemical: atlas-sensor: Discard pm_runtime_put_autosuspend() return values
+
+The atlas-sensor driver propagates the return value of
+pm_runtime_put_autosuspend(), which is not particularly useful.
+
+Returning an error code from pm_runtime_put_autosuspend() merely means
+that it has not queued up a timer or work item to check whether or not
+the device can be suspended and there are many perfectly valid
+situations in which that can happen, like after writing "on" to the
+device's runtime PM "control" attribute in sysfs for one example.
+
+For this reason, modify this driver to simply discard the
+pm_runtime_put_autosuspend() return value.
+
+This will facilitate a planned change of the
+pm_runtime_put_autosuspend() return type to void in the future, similar
+to commit 3afd8df02433 ("PM: runtime: Change pm_runtime_put() return
+type to void").
+
+Signed-off-by: Brian Norris <briannorris@chromium.org>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: dps310: wait for a new sample after a ratio change
+
+After an oversampling ratio change, the sample waiting in the result
+registers and the one being measured are both from the old ratio, but
+are scaled with the new one. Pressure ratio 2 to 16 reads 192 kPa instead
+of 103 kPa, and temperature is off by hundreds of degrees. Pressure is
+also wrong after a temperature ratio change, as it is compensated with
+the cached temperature.
+
+Discard those two samples on a ratio change, and for temperature cache
+the one after. The ratio write now blocks until then.
+
+That wait can be longer than the 1/rate timeout, after which the driver
+resets the chip and the ratio silently goes back to 1. Allow two periods.
+
+Fixes: ba6ec48e76bc ("iio: Add driver for Infineon DPS310")
+Fixes: d711a3c7dc82 ("iio: dps310: Add pressure sensing capability")
+Cc: stable@vger.kernel.org
+Assisted-by: LLM
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: imu: kmx61: Discard pm_runtime_put_autosuspend() return values
+
+The kmx61 driver propagates the return value of
+pm_runtime_put_autosuspend(), which is not particularly useful.
+
+Returning an error code from pm_runtime_put_autosuspend() merely means
+that it has not queued up a timer or work item to check whether or not
+the device can be suspended and there are many perfectly valid
+situations in which that can happen, like after writing "on" to the
+device's runtime PM "control" attribute in sysfs for one example.
+
+For this reason, modify this driver to simply discard the
+pm_runtime_put_autosuspend() return value.
+
+Note: kmx61_set_power_state() is a possible inlining candidate, but it
+performs some non-trivial logic on the {acc,mag}_ps fields, so I leave
+it alone.
+
+This will facilitate a planned change of the
+pm_runtime_put_autosuspend() return type to void in the future, similar
+to commit 3afd8df02433 ("PM: runtime: Change pm_runtime_put() return
+type to void").
+
+Signed-off-by: Brian Norris <briannorris@chromium.org>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: pa12203001: Discard pm_runtime_put_autosuspend() return values
+
+This driver propagates the return value of pm_runtime_put_autosuspend(),
+which is not particularly useful.
+
+Returning an error code from pm_runtime_put_autosuspend() merely means
+that it has not queued up a timer or work item to check whether or not
+the device can be suspended and there are many perfectly valid
+situations in which that can happen, like after writing "on" to the
+device's runtime PM "control" attribute in sysfs for one example.
+
+For this reason, modify this driver to simply discard the
+pm_runtime_put_autosuspend() return value, and inline some of the
+runtime PM helper function, now that it behaves the same with and
+without CONFIG_PM.
+
+This will facilitate a planned change of the
+pm_runtime_put_autosuspend() return type to void in the future, similar
+to commit 3afd8df02433 ("PM: runtime: Change pm_runtime_put() return
+type to void").
+
+Signed-off-by: Brian Norris <briannorris@chromium.org>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: rpr0521: Discard pm_runtime_put_autosuspend() return values
+
+This driver propagates the return value of pm_runtime_put_autosuspend(),
+which is not particularly useful.
+
+Returning an error code from pm_runtime_put_autosuspend() merely means
+that it has not queued up a timer or work item to check whether or not
+the device can be suspended and there are many perfectly valid
+situations in which that can happen, like after writing "on" to the
+device's runtime PM "control" attribute in sysfs for one example.
+
+For this reason, modify this driver to simply discard the
+pm_runtime_put_autosuspend() return value.
+
+This will facilitate a planned change of the
+pm_runtime_put_autosuspend() return type to void in the future, similar
+to commit 3afd8df02433 ("PM: runtime: Change pm_runtime_put() return
+type to void").
+
+Signed-off-by: Brian Norris <briannorris@chromium.org>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: tsl2583: Discard pm_runtime_put_autosuspend() return values
+
+This driver propagates the return value of pm_runtime_put_autosuspend(),
+which is not particularly useful.
+
+Returning an error code from pm_runtime_put_autosuspend() merely means
+that it has not queued up a timer or work item to check whether or not
+the device can be suspended and there are many perfectly valid
+situations in which that can happen, like after writing "on" to the
+device's runtime PM "control" attribute in sysfs for one example.
+
+For this reason, modify this driver to simply discard the
+pm_runtime_put_autosuspend() return value.
+
+This will facilitate a planned change of the
+pm_runtime_put_autosuspend() return type to void in the future, similar
+to commit 3afd8df02433 ("PM: runtime: Change pm_runtime_put() return
+type to void").
+
+Signed-off-by: Brian Norris <briannorris@chromium.org>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: us5182d: Discard pm_runtime_put_autosuspend() return values
+
+This driver propagates the return value of pm_runtime_put_autosuspend(),
+which is not particularly useful.
+
+Returning an error code from pm_runtime_put_autosuspend() merely means
+that it has not queued up a timer or work item to check whether or not
+the device can be suspended and there are many perfectly valid
+situations in which that can happen, like after writing "on" to the
+device's runtime PM "control" attribute in sysfs for one example.
+
+For this reason, modify this driver to simply discard the
+pm_runtime_put_autosuspend() return value.
+
+This will facilitate a planned change of the
+pm_runtime_put_autosuspend() return type to void in the future, similar
+to commit 3afd8df02433 ("PM: runtime: Change pm_runtime_put() return
+type to void").
+
+Signed-off-by: Brian Norris <briannorris@chromium.org>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+docs: iio: ade9000: document ADE9039 support
+
+Add the ADE9039 to the list of supported devices and note that, unlike the
+ADE9078 and ADE9430, it does provide the on-chip dip/swell events. Also
+document that it exposes no total reactive power attributes, since the part
+computes only fundamental reactive power.
+
+Turn the intro enumeration into a bullet list so that adding the next part
+to the family does not reflow the paragraph.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ade9000: add support for ADE9039
+
+The ADE9039 is a polyphase energy metering device that is register
+compatible with the ADE9000 for every register the driver touches. The
+differences relevant to the driver are that it shares the full-scale codes
+of the ADE9078 rather than those of the ADE9000, and that it has no total
+reactive power register: the register map has no AVAR at 0x211 and no
+AVAROS at 0x010, only the fundamental AFVAR and AFVAROS.
+
+Add a chip_info for it and a channel table that keeps the dip/swell events
+of the ADE9000 but drops the three total reactive power channels. The
+fundamental reactive energy channels are unaffected, as AFVARHR is present.
+
+No change is needed in the CALIBBIAS path: with no channel carrying the
+AVAR address, that case is simply never reached for this part.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: adc: adi,ade9000: add adi,ade9039 compatible
+
+The ADE9039 is a polyphase energy metering device from the same family as
+the ADE9000. It is register compatible with the ADE9000 for everything the
+driver uses, provides the same on-chip dip/swell detection, and shares the
+full-scale codes of the ADE9078.
+
+It is deliberately not given a fallback to adi,ade9000: the ADE9039
+computes only fundamental reactive power and has no total reactive power
+register, so a driver matching on adi,ade9000 would expose total reactive
+power channels backed by a register the part does not implement. The
+difference is noted in the description.
+
+Like the ADE9078 it supports a maximum serial clock frequency of 10 MHz
+rather than 20 MHz, so extend the existing spi-max-frequency constraint to
+cover it.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ade9000: parameterise the reactive power channel
+
+The channel array is declared once by ADE9000_DECLARE_CHANNELS() and
+specialised per part through the altvoltage_rms argument, which lets parts
+without dip/swell hardware drop those events. Some parts in the family do
+not compute total reactive power at all and have no AVAR register, so they
+need to drop the reactive power channel as well.
+
+Add a second argument that selects the reactive power entry and introduce
+the ADE9000_POWER_REACTIVE_ENTRY()/ADE9000_NO_POWER_REACTIVE_ENTRY() pair
+for it. The entry macros include their own trailing comma so that the
+variant for parts lacking the register can expand to nothing.
+
+No functional change: the preprocessed ade9000_channels and
+ade9078_channels tables are unchanged.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: mt6397-auxadc: add mt6397 PMIC AUXADC driver
+
+The mt6397 AUXADC is a 10-bit ADC behind the SoC's PMIC wrapper. On boards
+built around this PMIC it is the only way to read the battery: the SoC's
+AUXADC is wired to board thermistors and the charger ICs these boards use
+have no ADC of their own.
+
+Add a driver exposing the battery voltage and battery temperature
+channels. Only those two are described, so a channel ID in the device tree
+indexes the driver's channel array rather than the PMIC's channel number,
+as mt6323-auxadc does. The ready bit lives in a channel's raw result
+register, but the value comes from the chip's factory-calibrated copy.
+
+The battery voltage is measured through ISENSE, because a board with a
+switching charger in the power path leaves BATSNS on the charger's system
+rail instead of on the pack. The thermistor only reads correctly with the
+PMIC's battery-detect bias and input buffer enabled, which take 20 ms to
+settle. Both are switched back off afterwards.
+
+Reads average sixteen conversions in software; the chip's sample
+accumulator makes no measurable difference at any setting, so it is left
+at one sample per conversion.
+
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Ryan Brue <ryanbrue.dev@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: adc: mediatek,mt6359-auxadc: add mt6397 PMIC AUXADC
+
+The MediaTek mt6397 PMIC includes a 10-bit AUXADC used for battery voltage
+and battery temperature measurements. It is not register compatible with
+mt6359: a conversion is requested by writing a channel number to a select
+field and pulsing an edge triggered start bit rather than by setting the
+channel's bit in a request register, and the results live elsewhere.
+It therefore gets its own compatible rather than a fallback.
+
+Add the binding and the header naming the channels a consumer puts in
+io-channels. The battery channel is named for the input it measures,
+ISENSE, which is what mt6323-auxadc calls the same input.
+
+Reviewed-by: AngeloGioacchino Del Regno <angelogioacchino.delregno@collabora.com>
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Ryan Brue <ryanbrue.dev@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: dps310: add Zilltek ZTS8032 support
+
+The Zilltek ZTS8032 has the DPS310 register map, scale factors,
+compensation and FIFO, with these differences:
+
+- two more pressure coefficients, c31 and c40 at 0x22-0x25, adding
+  c40 * Praw_sc^4 + c31 * Traw_sc * Praw_sc^3 to the polynomial
+- TMP_EXT is MEAS_CFG bit 3, and the temperature coefficients are for
+  the internal sensor (COEF_SRCE reads 0x06). TMP_CFG bit 7 is the top
+  bit of a 4-bit TMP_RATE, so the DPS310 TMP_EXT write would select a
+  25/16 Hz background rate instead of the external sensor.
+- product ID 0x11 instead of 0x10, the driver does not check it
+
+Add its chip data, reading 22 coefficient bytes and with TMP_EXT clear,
+a Horner step for each of c40 and c31, and the I2C and OF IDs.
+
+Tested on a ZTS8032 over I2C: in_pressure_input is within 1 Pa of the
+datasheet formula evaluated from the raw and coefficient registers at
+every oversampling rate from 1 to 128, TMP_CFG reads 0x00 after probe,
+and buffered capture through the FIFO returns the same pressure and
+temperature as direct reads.
+
+Assisted-by: LLM
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Paulius Zaleckas <paulius.zaleckas@gmail.com>
+Tested-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: dps310: add an OF match table
+
+Devicetree nodes match the driver only through the I2C ID table fallback.
+Add an OF match table, so the chip data comes from the compatible and the
+module autoloads from the of: modalias the I2C core reports for
+devicetree devices.
+
+Assisted-by: LLM
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Paulius Zaleckas <paulius.zaleckas@gmail.com>
+Tested-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: dps310: add per-chip data
+
+Move the coefficient count, the IIO device name and whether the
+temperature coefficients are for the external sensor into a per-chip
+structure, passed through the I2C and ACPI match data, and build the
+TMP_CFG startup value from its fields. This prepares for the Zilltek
+ZTS8032, which has two more coefficients and temperature coefficients
+for the internal sensor.
+
+No functional change.
+
+Assisted-by: LLM
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Paulius Zaleckas <paulius.zaleckas@gmail.com>
+Tested-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: pressure: infineon,dps310: Add Zilltek ZTS8032
+
+The Zilltek ZTS8032 is register compatible with the DPS310, but has two
+more pressure calibration coefficients and takes its temperature from a
+different sensor by default, so it cannot use the DPS310 compatible as a
+fallback.
+
+Assisted-by: LLM
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Paulius Zaleckas <paulius.zaleckas@gmail.com>
+Tested-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: vendor-prefixes: Add ZillTek Technology
+
+ZillTek Technology Corp. (Hsinchu, Taiwan) makes MEMS microphones and
+barometric pressure sensors such as the ZTS8032.
+
+Link: https://www.zilltek.com/
+Assisted-by: LLM
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Paulius Zaleckas <paulius.zaleckas@gmail.com>
+Tested-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: adxl345: separate event state from query errors
+
+The activity/inactivity query helpers return either a boolean result or a
+negative regmap error. adxl345_read_mag_config() converts the latter to 1
+with !!, reporting a failed read as an enabled event. The disable path
+also turns a coupling query error into a successful write.
+
+Return query status separately from the boolean result by passing bool
+output parameters to both helpers. Rename them from is_* to get_* and
+update the event read, disable and link-bit callers to check the status
+before using the result. Preserve the successful coupling-mismatch
+no-op when disabling an event.
+
+Fixes: 66a1af6d8a63 ("iio: accel: adxl345: add activity event feature")
+Fixes: 31f7679bb69a ("iio: accel: adxl345: add coupling detection for activity/inactivity")
+Signed-off-by: Wenqiang Zhao <berringtoni36@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: adxl345: update period cache after successful write
+
+The ADXL345 event-period read path returns st->inact_time_ms. The setters
+for inactivity, free-fall and the ODR-derived default currently update
+this cache before writing TIME_INACT or TIME_FF. If the regmap write
+fails, the sysfs write reports an error but a subsequent read returns
+the requested period even though it was not programmed.
+
+Update the cached period only after the corresponding regmap write
+succeeds.
+
+Fixes: 8a1536cc4a1c ("iio: accel: adxl345: add inactivity feature")
+Fixes: f6f22950d925 ("iio: accel: adxl345: extend inactivity time for less than 1s")
+Signed-off-by: Wenqiang Zhao <berringtoni36@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: osf: avoid a large stack frame in osf_core_init
+
+Clang reports a 1344-byte stack frame in osf_core_init() for
+hexagon-allmodconfig, exceeding CONFIG_FRAME_WARN=1280.
+
+The aggregate assignment materializes a temporary struct osf_device on
+the stack and copies it to the destination. With the mutex and caches
+added by the IIO support, this structure is 1328 bytes in the reported
+configuration.
+
+Clear the destination directly, then set dev and initialize latest_lock
+as before. This preserves zero initialization of all other fields,
+including when the core is reinitialized for a new session, without the
+large temporary object.
+
+With the reported Clang 24.0.0git compiler and Hexagon configuration, the
+frame decreases from 1344 to 8 bytes and the warning disappears.
+
+Link: https://lore.kernel.org/oe-kbuild-all/202610191514.fRYyu0HX-lkp@intel.com/
+Signed-off-by: Jinseob Kim <kimjinseob88@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: osf: keep the RAW cache current when the buffer is full
+
+A full IIO software kfifo returns -EBUSY from the buffer push. The
+sample handler currently treats that as an application rejection and
+returns before publishing the valid sample to the direct-read cache.
+Consequently RAW values and the last accepted sequence remain stale
+while a consumer is not draining the buffer.
+
+Continue cache admission for this normal saturation condition. Keep
+other push failures as errors, and retain all sample, scale and session
+validation before publication. The buffered sample is still dropped
+when the kfifo is full; subsequent samples can be queued after it drains.
+
+Signed-off-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+staging: iio: frequency: ad9834: use guard(mutex)
+
+Use guard(mutex) to manage the state lock in ad9834_write() and
+ad9834_store_wavetype(). This simplifies error handling by allowing
+early returns instead of setting the return code and breaking out of the
+switch statement to manually unlock the mutex.
+
+Signed-off-by: Amir Atef <amiratefabdallah1122@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: rzt2h: Add support for RZ/V2H(P) SoC
+
+Add support for the ADC found on the Renesas RZ/V2H(P) SoC, which shares
+the RZ/T2H ADC IP but differs in channel count, sampling, calibration and
+resolution support.
+
+The RZ/V2H(P) ADC provides 8 channels, has a fixed conversion time of
+20 ADCLK cycles, does not support calibration, and supports selectable
+12-bit and 8-bit conversion resolution.
+
+Expose the fixed sampling frequency as a read-only attribute and allow
+the conversion resolution to be changed through the scale attribute.
+Use extended scan types so the reported scan type follows the selected
+resolution, and prevent resolution changes while buffered capture is
+active.
+
+Signed-off-by: Lad Prabhakar <prabhakar.mahadev-lad.rj@bp.renesas.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: rzt2h: Use scan type for ADC scale
+
+Prepare the driver for RZ/V2H(P) support, where the ADC supports both
+12-bit and 8-bit conversion resolutions.
+
+Use the current IIO scan type to determine the ADC resolution when
+reporting the scale instead of assuming a fixed 12-bit resolution.
+
+Signed-off-by: Lad Prabhakar <prabhakar.mahadev-lad.rj@bp.renesas.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: rzt2h: Prepare for SoCs with different ADC info
+
+Prepare the driver for RZ/V2H(P) support, where the ADC supports 8-bit and
+12-bit conversion modes with channel configurations that differ from
+RZ/T2H.
+
+Allow each SoC to provide its own IIO info structure and use the
+chip-specific configuration when registering the IIO device.
+
+Signed-off-by: Lad Prabhakar <prabhakar.mahadev-lad.rj@bp.renesas.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: rzt2h: Prepare for SoCs without sample state registers
+
+Prepare the driver for SoCs that use the same ADC IP without the
+per-channel sample state registers present on RZ/T2H.
+
+Add a feature flag for the sample state registers and make the sampling
+frequency handling conditional on their presence. Allow each SoC to
+provide its own sampling frequency calculation and configure the existing
+RZ/T2H support to use the sample state registers and corresponding
+calculation.
+
+Signed-off-by: Lad Prabhakar <prabhakar.mahadev-lad.rj@bp.renesas.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: rzt2h: Add optional reset support
+
+Prepare the driver for RZ/V2H(P), where the ADC has a module reset line
+that is not present on RZ/T2H.
+
+Assert the optional reset when the ADC is runtime-suspended and deassert it
+on runtime resume before performing calibration. Assert the reset again if
+calibration fails.
+
+Use a shared reset control to support SoCs such as RZ/V2N where the reset
+line is shared between multiple ADC instances.
+
+Signed-off-by: Lad Prabhakar <prabhakar.mahadev-lad.rj@bp.renesas.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: rzt2h: Add chip-specific configuration
+
+Prepare the driver for supporting SoCs with ADC IP that is similar to the
+RZ/T2H ADC but may have different channel configurations.
+
+Introduce chip-specific configuration for the channel template and number
+of channels, and use it when setting up the IIO channels and DMA layout.
+
+Signed-off-by: Lad Prabhakar <prabhakar.mahadev-lad.rj@bp.renesas.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: rzt2h: Wait for the analog part to stop after a forced stop
+
+When ADCSR.ADST is cleared to forcibly stop a conversion, the analog part
+of the A/D converter can take up to 2 ADCLK cycles to stop operating.
+
+Wait for the write to ADCSR to complete and allow the analog part to stop
+before reconfiguring or restarting the converter.
+
+Fixes: fc3b97dd71ab ("iio: adc: add RZ/T2H / RZ/N2H ADC driver")
+Signed-off-by: Lad Prabhakar <prabhakar.mahadev-lad.rj@bp.renesas.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: adc: renesas,r9a09g077-adc: Add RZ/V2H(P) and RZ/V2N support
+
+Extend the ADC binding for the RZ/V2H(P) and RZ/V2N SoCs to describe the
+ADC variant used by these SoCs and its differences from RZ/T2H.
+
+The RZ/V2H(P) ADC provides 8 channels, has a fixed conversion time of
+20 ADCLK cycles, does not support calibration, and supports selectable
+12-bit and 8-bit conversion resolution.
+
+Add RZ/V2N with RZ/V2H(P) as its fallback compatible, as the ADC IP is
+identical between the two SoCs.
+
+Signed-off-by: Lad Prabhakar <prabhakar.mahadev-lad.rj@bp.renesas.com>
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: stk3310: replace sprintf() with safer sysfs_emit()
+
+This patch replaces sprintf() with sysfs_emit() safer alternative
+with no functional changes.
+
+Signed-off-by: Adi Kadušić <kadusicadi1@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: tsl2591: add I2C device ID table
+
+Add an I2C ID table so that driver can match devices assigned via sysfs
+or through board info.
+
+Signed-off-by: Jan Remes <jan.remes@mycroftmind.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ti-ads1262: support common mode supplies
+
+Enable common mode regulators. The usual configuration is to have our
+own 'vbias' regulator connected internally as common mode voltage on the
+AINCOM pin.
+
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+spi: mtk-snfi: use min() in mtk_snand_read_page_cache()
+
+Replace the ternary case with min() to pick the smaller of cap_len and
+req_left.
+No functional change intended. Compile tested only.
+Found using Coccinelle.
+
+Signed-off-by: Ninad Naik <ninadnaik07@gmail.com>
+Link: https://patch.msgid.link/20261026112033.36310-1-ninadnaik07@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+iio: adc: ti-ads1262: support REFOUT and VBIAS regulators
+
+Register the "refout" and "vbias" regulators to be able to use them as
+common mode supplies.
+
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ti-ads1262: support triggered buffer sampling
+
+Add triggered buffer support and a data-ready (DRDY) hardware trigger.
+
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ti-ads1262: support excitation currents
+
+Support the two IDAC excitation current sources. Each channel can route
+its IDAC1/IDAC2 outputs to a pin via the "excitation-channels" property
+and select a magnitude via "excitation-current-nanoamp".
+
+Reviewed-by: David Lechner <dlechner@baylibre.com>
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ti-ads1262: support input chopping
+
+Enable per-channel input chopping via the "input-chopping" property.
+As the device withholds the first conversion in chop mode, single reads
+are taken in CONTINUOUS run mode with a brief start/stop pulse, as
+recommended by the datasheet (Section 9.4.1.2).
+
+Reviewed-by: David Lechner <dlechner@baylibre.com>
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ti-ads1262: support per-channel reference and gain
+
+Allow each channel to select its voltage reference through the
+"reference-sources" firmware property. Then, use the reference voltage
+to calculate available scales. The PGA bypass handling is intentionally
+left out until more information on its usual applications is gathered.
+
+The ADS1262 allows single-ended supply configurations or bipolar supply
+configurations. In single ended configurations both the analog and
+digital rails share the same ground, i.e. AVSS = DGND = 0 V. In bipolar
+supply configurations, AVSS can go below ground, e.g. AVSS = -2.5 V. If
+AVSS is below ground, the ADC can achieve true bipolar measurements and
+the external references can also have voltage levels below ground.
+
+This is currently an issue because the regulator subsystem doesn't
+support reading negative voltages. The ad4170-4 driver faces this
+problem too and the same workaround is used in this case: assume every
+regulator reports magnitudes (absolute values). If the chip has a
+bipolar supply configuration, then assume positive references are above
+ground (>= 0 V) and negative references are below ground (<= 0 V). This
+is not a hardware constraint, but it is the most common wiring.
+
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ti-ads1262: support per-channel sampling frequency
+
+Add per-channel sampling frequency support. The "available" attribute is
+assigned per-channel too, in order to eventually support per-filter
+availability.
+
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: add the ti-ads1262 driver
+
+Add the ti-ads1262 driver with initial support for the primary ADC
+(ADC1). The ADS1263 auxiliary ADC (ADC2) is handled by a separate driver
+and interoperability considerations were taken into account.
+
+Various features such as accurate timeout delays, per-channel reference
+sources, scale, offset, settling latency, excitation currents and
+diagnostics are intentionally left out for future support.
+
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: adc: support the TI ADS126x ADC family
+
+The ADS1262 and ADS1263 are 32-bit, 38.4-kSPS delta-sigma ADCs with an
+integrated PGA, internal reference, excitation and burn-out current
+sources for sensor biasing and diagnostics. The ADS1263 is compatible
+with ADS1262, but includes a second auxiliary ADC (ADC2) to perform main
+channel (ADC1) cross-checking measurements, system background
+measurements, or temperature compensation of the primary sensor.
+
+Both parts can configure per-channel voltage reference source,
+excitation current sources (IDAC), plus input and IDAC chopping for
+offset and IDAC mismatch cancellation. This lets the device drive and
+ratiometrically measure RTDs and other resistive sensors.
+
+Reviewed-by: David Lechner <dlechner@baylibre.com>
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: adc: add excitation-current-chopping property
+
+Add a generic excitation-current-chopping property. This is a feature
+seen frequently in ADCs that are designed to ratiometrically measure
+resistive loads, such as RTDs and strain gauges. Enabling this can
+reduce any error due to excitation current mismatch by swapping
+excitation sources of alternate conversions. This can have side-effects
+in timing and filter response, so it is not always desirable to enable
+this feature in some applications. Therefore, it is best to make this a
+property that can be enabled or disabled in the device tree.
+
+Suggested-by: David Lechner <dlechner@baylibre.com>
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Signed-off-by: Kurt Borja <kuurtb@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+staging: iio: adt7316: use kstrtobool() for sysfs boolean parsing
+
+Replace manual character checks (e.g., buf[0] == '1') with the standard
+kstrtobool() API in sysfs store functions.
+
+Signed-off-by: Abdelnasser Hussein <abdelnasserhussein11@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: gp2ap020a00f: use iio_trigger_poll_nested()
+
+The threaded IRQ handler queues an irq_work only so that
+iio_trigger_poll() can run from a hardirq-like context. The driver's
+own buffer consumer does not need that context: the only thing the
+pollfunc top half, iio_pollfunc_store_time(), does is store a timestamp
+in pf->timestamp, and deferring through the per-CPU irq_work queue
+moves that timestamp further away from the actual event. Whilst in
+theory there can be other consumers of this trigger relying on the
+pollfunc top half running, given this is a light sensor those are
+considered unlikely to exist in practice.
+
+Switch from irq_work to direct call of iio_trigger_poll_nested().
+Remove now unnecessary irq_work related infrastructure and ensure a
+local time stamp is acquired.
+
+Suggested-by: Jonathan Cameron <jic23@kernel.org>
+Assisted-by: Codex:gpt-5.6
+Signed-off-by: Fan Wu <fanwu01@zju.edu.cn>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ad4080: add support for AD4886
+
+Add support for the AD4886, a dual-channel, 14-bit, 40 MSPS SAR ADC.
+
+The AD4886 is the dual-channel variant of the AD4086, sharing the same
+register map and SPI interface as the rest of the AD4080 family. Like
+the AD4885, it uses two independent ADC channels, each with its own SPI
+configuration interface, but it has 14-bit resolution and therefore uses
+the same maximum LVDS conversion clock count as the AD4086.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: adc: ad4080: add AD4886 support
+
+Add AD4886 compatible string to the AD4080 devicetree binding.
+
+The AD4886 is a dual-channel, 14-bit, 40 MSPS SAR ADC, sharing the same
+register map and interface as the AD4080 family. Like the AD4885, it
+requires two SPI chip selects and two io-backends for its independent
+ADC channels. The AD4886 is the dual-channel variant of the AD4086 and
+differs from the AD4885 in its resolution and LVDS conversion clock
+count, which requires distinct chip configuration in the driver,
+precluding a fallback compatible.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: imu: st_lsm6dsx: Add ACPI ID SMOCF05 for LSM6DS3TR-C
+
+The Minisforum V3 and V3 SE tablets declare their ST LSM6DS3TR-C IMU in
+the DSDT with the hardware ID SMOCF05 instead of SMO8B30, so the driver
+never binds and the accelerometer and gyroscope are missing. The
+Windows driver (version 1.0.4.3) binds the LSM6DS3TR-C to both IDs.
+
+The device has two I2C resources for the same address; the I2C core
+uses the first one.
+
+The vendor-specific SLA0/SLG0 matrix methods in the DSDT are not parsed,
+because SLA0 is not usable as a mount matrix as it is. Its X and Y signs
+are right, but it also negates Z. It follows the Windows sensor
+convention, which reports Z = -1g with the screen facing up, while
+iio-sensor-proxy uses the same X and Y signs but expects Z = +1g in that
+posture. Applied as a mount matrix, SLA0 gives correct screen rotation,
+but iio-sensor-proxy reports the tilt inverted. The actual mounting is a
+plain 180 degree rotation about Z (-1 0 0; 0 -1 0; 0 0 1), with which
+orientation and tilt are both right. As for SMOCF00, the matrix is
+therefore provided by the systemd hwdb instead.
+
+Tested on:
+ - V3 SE (Ryzen 7 7735U, BIOS 1.03) with this change.
+ - V3 (Ryzen 7 8840U, BIOS 1.06), kernel 7.2.7, with this change and
+   the stock firmware tables. The driver binds to i2c-SMOCF05:00, the
+   WHO_AM_I check passes (0x6a), and both lsm6ds3tr-c_accel and
+   lsm6ds3tr-c_gyro are registered. Screen auto-rotation and tilt work
+   with iio-sensor-proxy and the matrix above (checked with the device
+   renamed to SMO8B30 via a DSDT override, i.e. the same
+   ST_LSM6DS3TRC_ID driver data).
+
+[Jared Wuerzburger: rewrote the changelog with test results and the
+ mount matrix rationale, converted the entry to C99 initializers,
+ dropped the mount matrix patch]
+
+Closes: https://github.com/mudkipme/awesome-minisforum-v3/issues/2
+Signed-off-by: Samuel Dionne-Riel <samuel@dionne-riel.com>
+Assisted-by: LLM
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jared Wuerzburger <jwuerz@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: temperature: ltc2983: pass leak detector type explicitly
+
+__ltc2983_custom_sensor_new() uses propname both to select the firmware
+property to read and to determine whether the custom sensor is a leak
+detector.
+
+Pass this information explicitly from the caller instead of deriving
+the sensor type from the firmware property name. This keeps propname
+limited to identifying the property and preserves the existing
+conversion behavior.
+
+As a side effect, this also avoids the -Wstring-compare warning reported
+by the kernel test robot for callers where GCC can determine that the
+property name cannot match "adi,custom-leak-detector".
+
+Fixes: 3dd0c048409e ("iio: temperature: ltc2983: Add support for ADT7604")
+Reported-by: kernel test robot <lkp@intel.com>
+Closes: https://lore.kernel.org/oe-kbuild-all/202609120045.OxEsKLIn-lkp@intel.com/
+Signed-off-by: Carlos Casadiego <cdcp206@gmail.com>
+Reviewed-by: Andy Shevchenko <andy@kernel.org>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: temperature: tsys02d: Fix state desynchronization on resolution write error
+
+In tsys02d_write_raw(), dev_data->res_index is updated before checking
+the return value of ms_sensors_write_resolution(). If the hardware I2C
+write operation fails, dev_data->res_index remains updated with the
+new index despite the physical sensor remaining in its previous state.
+
+This leads to a state desynchronization where subsequent reads via
+tsys02d_read_raw() return an incorrect sampling frequency.
+
+Fix this by handling the error path first, updating dev_data->res_index
+only on success, and using guard(mutex) to clean up locking.
+
+This was found through manual code review.
+
+Fixes: 53bf4d067d51 ("Add tsys02d meas-spec driver support")
+Signed-off-by: Salah Triki <salah.triki@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: temperature: max30208: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: proximity: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base. Also drop explicitly setting fields to 0
+where it is redundant.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base. Also drop explicitly setting fields to 0
+where it is redundant.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: potentiometer: max5487: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: magnetometer: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base. Also drop explicitly setting fields to 0
+where it is redundant.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base. Also drop explicitly setting fields to 0
+where it is redundant.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Matti Vaittinen <mazziesaccount@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: imu: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base. Also drop explicitly setting fields to 0
+where it is redundant.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: humidity: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base. Also drop explicitly setting fields to 0
+where it is redundant.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: gyro: bmg160_i2c: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base. Also drop explicitly setting fields to 0
+where it is redundant.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: dac: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base. Also drop explicitly setting fields to 0
+where it is redundant.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Matti Vaittinen <mazziesaccount@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: use named initializers for acpi_device_id
+
+Use a designated initializer for the acpi_device_id fields which makes the
+code more readable and consistent with how lists are initialized in the
+rest of the kernel code base. Also drop explicitly setting fields to 0
+where it is redundant.
+
+Signed-off-by: Pawel Zalewski <pzalewski@thegoodpenguin.co.uk>
+Reviewed-by: Matti Vaittinen <mazziesaccount@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: stm32-adc: add support for vddgpu on stm32mp23 and stm32mp25
+
+Add support for the vddgpu internal channel available on stm32mp23 and
+stm32mp25. It is enabled by using ADC2 and ADC3 option register. Add
+VDDGPU to the list of supported internal channels. Add sampling time
+information from the datasheet.
+
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: stm32-adc: add support for stm32mp23
+
+Add support for ADC on STM32MP23 SoC. It has 3 ADCs, split into two blocks:
+- ADC1 & ADC2 are tightly coupled.
+- ADC3 is managed independently.
+
+It is quite similar to STM32MP25 ADC, except for the trigger list. TIM20
+triggers have been removed. So, handle the differences with a dedicated
+compatible and compatible data.
+
+Co-developed-by: Cheick Traore <cheick.traore-ext@st.com>
+Signed-off-by: Cheick Traore <cheick.traore-ext@st.com>
+Co-developed-by: Olivier Moysan <olivier.moysan@foss.st.com>
+Signed-off-by: Olivier Moysan <olivier.moysan@foss.st.com>
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: stm32-adc: add support for stm32mp25
+
+Add support for ADC on STM32MP25 SoC. It has 3 ADCs, split into two blocks:
+- ADC1 & ADC2 are tightly coupled.
+- ADC3 is managed independently.
+
+Trigger list slightly changes between these blocks (ADC1 & ADC2). Other
+differences are found on channels interconnects (similar between ADC2
+and ADC3):
+- ADC1 is connected to 18 external channels + 2 internal channels
+- ADC2 is connected to 14 external channels + 6 internal channels
+- ADC3 is connected to 14 external channels + 6 internal channels
+
+Each ADC is a 12-bits successive approximation analog-to-digital converter,
+with up to 20 multiplexed channels that can be configured as single ended
+or differential. ADC resolution ranges from 6 to 12 bits.
+
+It introduces diversity regarding IRQs, clocks, software calibration
+procedure, internal voltage channels, sampling time (prescaler) and
+trigger list. Most of the architecture, and the driver engine remains
+similar. So, handle the differences w.r.t. other STM32 ADCs family with
+a dedicated compatible and compatible data.
+
+Co-developed-by: Cheick Traore <cheick.traore-ext@st.com>
+Signed-off-by: Cheick Traore <cheick.traore-ext@st.com>
+Co-developed-by: Olivier Moysan <olivier.moysan@foss.st.com>
+Signed-off-by: Olivier Moysan <olivier.moysan@foss.st.com>
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: stm32-adc: preferred style cleanup
+
+Adopt preferred style for the terminator entry for an IIO driver, remove
+trailing commas in the terminator entries. Also wrap to 100 chars/line.
+
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: stm32-adc: add vreg enable option to manage diversity
+
+Add a boolean (has_vregen) in adc configuration structure to prevent
+setting the reserved bit (CR_ADVREGEN bit 28) on STM32MP2 SoCs.
+This bit is present on earlier stm32h7, stm32mp13 and stm32mp15.
+No functional change intended.
+
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Co-developed-by: Cheick Traore <cheick.traore-ext@st.com>
+Signed-off-by: Cheick Traore <cheick.traore-ext@st.com>
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: stm32-adc: rework internal channels data
+
+Diversity in internal channels data array lead to have zeroed data.
+To facilitate addition of new internal channels, without touching
+all array initializers, only focus on exiting channels on each
+supported ADC variant (e.g. each SoC).
+
+This also allows to get rid of static_assert() checks.
+
+No functional change intended.
+Cosmetic update: remove comma on STM32_ADC_INT_CH_NB as it should
+always be the last element.
+
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: stm32-adc: manage characterization voltage diversity
+
+The characterization voltage used to calibrate vrefint depends
+on SoC family. Add vref_charac_mV field in stm32_adc_cfg structure
+to store the characterization voltage for each SoC, and use it
+in Vref computation formula.
+
+Signed-off-by: Olivier Moysan <olivier.moysan@foss.st.com>
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: stm32-adc: core: configurable number of interrupts
+
+Make the number of interrupts configurable to prepare stm32mp2
+support. Read from the SoC compatible data, and add it to
+private data struct.
+No functional change intended.
+
+Co-developed-by: Cheick Traore <cheick.traore-ext@st.com>
+Signed-off-by: Cheick Traore <cheick.traore-ext@st.com>
+Co-developed-by: Olivier Moysan <olivier.moysan@foss.st.com>
+Signed-off-by: Olivier Moysan <olivier.moysan@foss.st.com>
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: stm32-adc: core: manage clock prescaler diversity
+
+Make the clock prescaler selection configurable, to prepare stm32mp2
+support.
+Reuse existing stm32f4_adc_clk_sel(). Rename it so it's no longer
+specific to stm32f4. Add configuration data to handle upcoming
+differences on:
+- registers and bits
+- division ratio
+No functional change intended.
+
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: adc: stm32-adc: add support for stm32mp23 and stm32mp25
+
+Add stm32mp23 and stm32mp25 compatibles. Three ADCs can be found on
+these SoCs, split into two blocks:
+- ADC1 and ADC2 are tightly coupled (common registers).
+- ADC3 is managed independently.
+
+Each ADC has:
+- 12-bits successive approximation analog-to-digital converter
+- up to 20 single ended or differential multiplexed channels
+- different trigger list, or internal channels interconnects, hence
+  add a dedicated compatible for each ADC1, ADC2 and ADC3.
+
+The trigger list varies in between the two SoCs. So add a compatible for
+each SoC/ADC child.
+
+STM32 ADC may be in a power domain: allow a single 'power-domains'.
+
+Restrict the last channel (19), as it is wired directly to ADC Vref+.
+It's meaningless to have direct measurement. Internal Vref with
+calibration data from bsec (nvmem) must be used instead e.g. vrefint.
+
+Restrict deprecated properties (st,adc-channels, st,adc-diff-channels,
+st,min-sample-time-nsecs).
+
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Co-developed-by: Cheick Traore <cheick.traore-ext@st.com>
+Signed-off-by: Cheick Traore <cheick.traore-ext@st.com>
+Co-developed-by: Olivier Moysan <olivier.moysan@foss.st.com>
+Signed-off-by: Olivier Moysan <olivier.moysan@foss.st.com>
+Signed-off-by: Fabrice Gasnier <fabrice.gasnier@foss.st.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+staging: iio: adc: ad7816: remove obsolete driver
+
+The AD7816 driver has been in staging for 16 years and hasn't seen any
+significant improvements for it to mature out of staging.
+
+Additionally, the AD7816/AD7817/AD7818 have been obsolete for ~11 years.
+
+Remove the entire adc/ subdirectory and references to it as this is the
+only driver in it.
+
+Signed-off-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Acked-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: add Sensirion SDP31 driver
+
+Add an IIO driver for the Sensirion SDP3x family of differential pressure
+sensors (SDP31, SDP32 and SDP33). The devices are accessed over I2C and
+report differential pressure and temperature. Each measurement is
+validated using the sensor's CRC-8 checksum. The scale factor is read
+from the sensor at runtime, so all three parts are supported.
+
+Tested on an SDP31 connected to a Raspberry Pi 4 I2C bus.
+
+Assisted-by: LLM
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Muhammad Abu Bakar <m.abubakar365@yahoo.com>
+Reviewed-by: Marcelo Schmitt <marcelo.schmitt1@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: pressure: add Sensirion SDP31
+
+Add device tree bindings for the Sensirion SDP3x family of differential
+pressure sensors (SDP31, SDP32 and SDP33), I2C devices that also report
+temperature.
+
+Assisted-by: LLM
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Muhammad Abu Bakar <m.abubakar365@yahoo.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: dac: ad5529r: Clean up definitions and regmap configuration
+
+Use fixed width register literals matching the device's register address
+width. Rely on SPI regmap's default read flag instead of specifying the
+same value explicitly, and remove parentheses around the channel
+initializer.
+
+Suggested-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Janani Sunil <janani.sunil@analog.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+docs: iio: add documentation for ti-ads112c14 driver
+
+Add documentation for the TI ADS112C14 and ADS122C14 ADC driver.
+
+These chips have several quirks that don't map cleanly to the usual IIO
+ABI, so it is worth documenting them for users. This covers how the
+devicetree channel nodes map to IIO channels, the system monitor
+channels, the order in which the interdependent filter_type,
+oversampling_ratio and sampling_frequency attributes need to be written,
+the settlingtime attribute and when it applies, burnout current, GPIOs,
+debugfs register access and the different behavior of buffered reads
+depending on which trigger is used. Also include some devicetree
+examples of typical sensor configurations.
+
+Signed-off-by: David Lechner (TI) <dlechner@baylibre.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ti-ads112c14: fix settlingtime creep on write back
+
+Fix the settlingtime attribute so that writing back the value that was
+read does not change the setting.
+
+Reading the attribute rounds the total settling time down to the nearest
+microsecond. Writing it subtracted the fixed latency (also rounded down
+to the nearest microsecond) and then rounded the remaining delay up to
+the next tmod period. These don't agree, so writing back the value just
+read could select the next higher DELAY value, causing the settling time
+to creep up on each write.
+
+Instead, convert the requested total settling time to tmod periods
+(rounding up) and compare that against the fixed latency plus delay in
+tmod periods. This picks the smallest DELAY value that reads back as
+greater than or equal to the requested value.
+
+Fixes: 839cbb1e2331 ("iio: adc: ti-ads112c14: add settlingtime attribute")
+Reported-by: Sashiko <sashiko-bot@kernel.org>
+Closes: https://sashiko.dev/#/message/20260910-iio-adc-ti-ads112c14-filter-support-v3-9-e5a9b27ddb1a%40baylibre.com
+Signed-off-by: David Lechner (TI) <dlechner@baylibre.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ti-ads112c14: fix negative settlingtime check
+
+Fix checking for negative values when writing the settlingtime
+attribute. MICRO is an unsigned long, so on 32-bit architectures,
+integer * MICRO is evaluated as a 32-bit unsigned value. A negative
+integer part is then zero-extended to a positive s64 and passes the
+< 0 check. Large positive values can also wrap around.
+
+Reject negative input before doing the multiplication and do the
+multiplication as 64-bit.
+
+Fixes: 839cbb1e2331 ("iio: adc: ti-ads112c14: add settlingtime attribute")
+Reported-by: Sashiko <sashiko-bot@kernel.org>
+Closes: https://sashiko.dev/#/message/20260910-iio-adc-ti-ads112c14-filter-support-v3-9-e5a9b27ddb1a%40baylibre.com
+Signed-off-by: David Lechner (TI) <dlechner@baylibre.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+staging: iio: addac: adt7316: use dev_err_probe() for ldac GPIO
+
+Use dev_err_probe() when requesting the ldac GPIO fails. This
+avoids logging an error when the GPIO controller is not ready yet
+and the request returns -EPROBE_DEFER, and records the deferral
+reason. It also simplifies the error path.
+
+Signed-off-by: Raffaele Tranfaglia <raffaele.tranfaglia@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: osf: add IIO devices from capability reports
+
+Register IIO devices from supported capability descriptors and expose RAW,
+descriptor-derived SCALE and initialized active-scan buffers. Validate
+complete inventories and sample meaning, and fault incompatible bound
+sessions.
+
+Hold an IIO buffer-mode claim while packing and publishing samples so that
+the scan layout and buffer lifetime remain stable through reconfiguration
+and unregister.
+
+Assisted-by: LLM
+Signed-off-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: osf: add UART transport and core receive path
+
+Connect the validated stream parser to a serdev receiver and cache device
+status. Configure the UART before enabling the supply, and close and drain
+the receive producer during managed teardown.
+
+Assisted-by: LLM
+Signed-off-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: osf: add validated stream parser
+
+Add a UART byte-stream parser for Open Sensor Fusion frames.
+
+The parser searches for the OSF0 wire magic, keeps partial frames
+buffered, checks header length and payload bounds, and passes complete
+candidate frames to a registered frame callback.
+
+Candidates rejected before validation drop only the current head
+byte before resynchronizing, so a corrupted unvalidated payload length
+cannot make the parser skip later valid frames. CRC-valid validated
+frames are consumed in full and classified as handled, ignored, or
+rejected.
+
+Use a direct callback member with an opaque context and keep explicit
+statistics for validated outcomes and framing failures.
+
+Assisted-by: LLM
+Signed-off-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: osf: add protocol decoding
+
+Add helpers for decoding Open Sensor Fusion frame headers and supported
+message payloads.
+
+Validate the fixed OSF0 envelope, payload bounds and CRC before exposing
+decoded frame contents. Require exact known payload lengths and decode
+capability entries structurally so the core can apply support policy.
+Tolerate reserved padding as required by the fixed protocol contract.
+
+Use explicit little-endian wire storage sizes and designated
+initializers for decoded output structures.
+
+Assisted-by: LLM
+Signed-off-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+Documentation: iio: add Open Sensor Fusion driver overview
+
+Document the supported OSF receiver profile, runtime sensor discovery,
+IIO channel units, scale validation and session lifetime.
+
+Link the project-maintained fixed wire specification instead of
+duplicating its layouts and compatibility policy. Explain host IIO
+timestamps and the explicit rebind needed after a changed inventory.
+
+Assisted-by: LLM
+Signed-off-by: Jinseob Kim <kimjinseob88@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: add Open Sensor Fusion device
+
+Describe OSF GREEN as the current hardware model with a generic OSF
+host-interface fallback. OSF hardware variants may use different sensor
+configurations. A model-specific compatible allows future power sequencing,
+errata and quirks without changing the common fallback.
+
+The current Linux driver needs no GREEN-specific handling and matches the
+generic compatible. Sensor inventory and protocol version are discovered
+from runtime wire frames rather than encoded in the compatible strings.
+
+Assisted-by: LLM
+Signed-off-by: Jinseob Kim <kimjinseob88@gmail.com>
+Reviewed-by: Conor Dooley <conor.dooley@microchip.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: imu: inv_mpu6050: fix kernel-doc warnings
+
+scripts/kernel-doc -Wall reports several warnings for the inv_mpu6050
+driver:
+
+- inv_mpu_magn_get_scale() only describes @st, not @chan, @val and @val2.
+- Eight functions use "Returns ..." in the body instead of a "Return:"
+  section, and inv_mpu6050_set_enable() and
+  inv_mpu_data_rdy_trigger_set_state() do not describe their return
+  value at all, e.g.:
+
+    Warning: .../inv_mpu_aux.c:87 No description found for return value
+    of 'inv_mpu_aux_init'
+
+- int_pin_cfg in struct inv_mpu6050_reg_map is documented with a ';'
+  instead of a ':' after the name, so kernel-doc does not see it, and
+  user_ctrl in struct inv_mpu6050_chip_config and startup_time in
+  struct inv_mpu6050_hw are not documented.
+
+Describe the missing parameters, members and return values, and convert
+the return value descriptions to "Return:" sections. Where the return
+value was described before the long description, move it after it, so
+the description is not parsed as part of the return value section.
+
+With this change, scripts/kernel-doc -Wall reports no warnings for
+drivers/iio/imu/inv_mpu6050/. Comment-only change.
+
+Assisted-by: LLM
+Signed-off-by: Arnav Kapoor <kapoorarnav43@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: imu: inv_icm42600: fix kernel-doc Return: sections
+
+kernel-doc expects the return value to be described in a "Return:"
+section. inv_icm42600_buffer_update_watermark(), inv_icm42600_setup()
+and inv_icm42600_irq_init() use "Returns ..." in the body instead,
+so scripts/kernel-doc -Wall warns for each of them, e.g.:
+
+  Warning: .../inv_icm42600_core.c:511 No description found for
+  return value of 'inv_icm42600_setup'
+
+Convert them to "Return:" sections. In the watermark comment, move it
+after the description, so the description is not parsed as part of the
+return value section.
+
+Assisted-by: LLM
+Signed-off-by: Arnav Kapoor <kapoorarnav43@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: imu: inv_icm42600: drop stale vdd_supply kernel-doc
+
+The vdd_supply member was removed from struct inv_icm42600_state when
+the driver switched to devm_regulator_get_enable() for the VDD
+regulator, but its kernel-doc entry was left behind. This triggers a
+W=1 warning:
+
+  Warning: drivers/iio/imu/inv_icm42600/inv_icm42600.h:186 Excess struct
+  member 'vdd_supply' description in 'inv_icm42600_state'
+
+Drop the stale line.
+
+Fixes: 9fd569aa3d70 ("iio: imu: inv_icm42600: Use devm_regulator_get_enable() for vdd regulator")
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Assisted-by: LLM
+Signed-off-by: Arnav Kapoor <kapoorarnav43@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: dac: ad5686: fix channels member name in kernel-doc
+
+The kernel-doc for struct ad5686_chip_info describes a member called
+@channel, but the member is named channels. W=1 builds report:
+
+  Warning: drivers/iio/dac/ad5686.h:95 struct member 'channels' not
+  described in 'ad5686_chip_info'
+  Warning: drivers/iio/dac/ad5686.h:95 Excess struct member 'channel'
+  description in 'ad5686_chip_info'
+
+Rename the entry to match the struct member.
+
+Fixes: 0357e488b825 ("iio:dac:ad5686: Refactor the driver")
+Assisted-by: LLM
+Signed-off-by: Arnav Kapoor <kapoorarnav43@gmail.com>
+Reviewed-by: Maxwell Doose <maxwell@maxwelld.cc>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: cm32181: add support for the CM32183
+
+Add the device ID for the CM32183. The device has the same register
+layout as the CM32181. Found on the H3C MegaBook 14.
+
+Datasheet: http://www.capellamicro.com.tw/EN/product_c.php?id=96&mode=14
+Signed-off-by: Zixin Wang <ywp1023456@foxmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: proximity: Add driver for Vishay VCNL36829
+
+Add an IIO driver for the Vishay VCNL36829 proximity sensor with
+integrated VCSEL, connected over I2C.
+
+At probe the driver enables the vdd and vddio supplies, waits for the
+sensor to power up, checks the device ID, configures the VCSEL current
+and photodiodes, and turns the proximity engine on. The sensor is put
+back into shutdown when the device is removed.
+
+The following attributes are exposed:
+  - in_proximity0_raw
+  - in_proximity_integration_time
+  - in_proximity_integration_time_available
+
+Datasheet: https://www.vishay.com/docs/80580/vcnl36829um.pdf
+Assisted-by: LLM
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Liu Yufei <lyf98405@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: proximity: Add Vishay VCNL36829
+
+Add devicetree binding for the Vishay VCNL36829 proximity sensor.
+
+The VCNL36829 is a proximity sensor with an integrated VCSEL emitter
+in a small package. It is controlled over I2C and has an interrupt
+output. It is powered by two supplies, vdd and vddio.
+
+Signed-off-by: Liu Yufei <lyf98405@gmail.com>
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: chemical: ags02ma: Check for short I2C reads
+
+Check that the I2C receive operation transfers the expected number
+of bytes before accessing the received data.
+
+Return -EIO if the transfer is incomplete.
+
+Fixes: d58013f39b30 ("iio: chemical: add support for Aosong AGS02MA")
+Signed-off-by: Nikhil Gautam <nikhilgtr@gmail.com>
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: adis16209: Add OF device ID table
+
+Add of_device_id table for adis16209 and register it with
+MODULE_DEVICE_TABLE() to enable device tree based matching.
+
+Signed-off-by: Shehryar Ahmad <shehryar.amd@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: adis16209: add SPI device ID table
+
+Add spi_device_id table for ADIS16209. Replace MODULE_ALIAS() with
+MODULE_DEVICE_TABLE() which automatically generates the same module
+alias.
+
+Signed-off-by: Shehryar Ahmad <shehryar.amd@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ad7606: use EXPORT_NS_GPL_SIMPLE_DEV_PM_OPS() and pm_sleep_ptr()
+
+Replace SIMPLE_DEV_PM_OPS() with EXPORT_NS_GPL_SIMPLE_DEV_PM_OPS()
+and use pm_sleep_ptr() to wire up the power management operations.
+
+This allows dropping the #ifdef CONFIG_PM_SLEEP guards, simplifying the
+code and improving compile test coverage of the suspend/resume callbacks
+while still allowing the compiler to optimize them out when
+CONFIG_PM_SLEEP is disabled.
+
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Abdelnasser Hussein <abdelnasserhussein11@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: dps310: implement .hwfifo_flush_to_buffer()
+
+Let userspace drain the FIFO on demand rather than only from the
+periodic drain.
+
+Hold the mode across the drain, so a concurrent buffer disable cannot
+free active_scan_mask while it runs.
+
+Assisted-by: LLM
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: dps310: derive the drain interval from the watermark
+
+The drain interval only tracked how fast the FIFO fills, so a small
+watermark still waited half a FIFO for its samples. Take the watermark
+as the number of scans to wait for, but never drain slower than half a
+fill.
+
+Assisted-by: LLM
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: dps310: read buffered samples from the hardware FIFO
+
+DPS310 has a 32-entry FIFO shared by both measurements. Drain it from a
+work item and push what it held, so buffered capture needs no trigger.
+Nothing in tree wires the interrupt pin, so the work rearms itself at
+half the FIFO fill time.
+
+Each entry carries one measurement, so a pressure entry is compensated
+with the temperature ahead of it. Pressure read before a session's first
+temperature is held until one arrives rather than dropped, so the first
+push can wait a temperature period.
+
+FIFO entries are not timestamped, so postenable refuses the timestamp
+channel unless a trigger is attached.
+
+Tested on a DPS310 on a BeagleBone Black.
+
+Assisted-by: LLM
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: dps310: use devm_mutex_init()
+
+Destroy the mutex on unbind so CONFIG_DEBUG_MUTEXES can check it.
+
+Suggested-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Assisted-by: LLM
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: dps310: fix overflow in pressure compensation
+
+p^3 * c30 and t * p^2 * c21 overflow s64 at most oversampling ratios,
+and pressure comes out about 150 Pa low on a DPS310 here.
+
+Use Horner form, dividing by scale factor at each step. Overflow then
+needs a raw value far outside sensor range and returns -EOVERFLOW.
+
+Checked against datasheet formula at all eight ratios.
+
+Fixes: d711a3c7dc82 ("iio: dps310: Add pressure sensing capability")
+Reported-by: Sashiko <sashiko-bot@kernel.org>
+Closes: https://sashiko.dev/#/patchset/20260921183132.233136-1-zoone.rupert%40gmail.com
+Cc: stable@vger.kernel.org
+Assisted-by: LLM
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Rupesh Majhi <zoone.rupert@gmail.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: mma8452: Use proper error code when missing device model
+
+Switch -ENODEV error on i2c_get_match_data() failure to -ENODATA to
+satisfy the IIO coding style.
+
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Esben Haabendal <esben@geanix.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: mma8452: Allow open drain interrupt pin configuration
+
+When designing systems sharing the interrupt for mma8452 chips, it is
+helpful to be able to configure the irq pin in open-drain mode (default is
+push-pull).
+
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Esben Haabendal <esben@geanix.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: mma8452: Add comment block for struct mma8452_data
+
+The struct mma8452_data is central for this driver, and it makes sense to
+have a description of the fields in it to make it easier to work with the
+driver.
+
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Signed-off-by: Esben Haabendal <esben@geanix.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: mma8452: Fix unintended comment indent
+
+The extra space this block was indented with looks quite untraditional, and
+does not align with the common style used in the kernel.
+
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Signed-off-by: Esben Haabendal <esben@geanix.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: mma8452: Only apply trigger type when not set by firmware
+
+Instead of unconditionally overriding the trigger type, it is better to
+only apply a default when no trigger type is set by firmware. This should
+be reasonably backward compatible, and should only potentially cause
+problems if systems exist where firmware specifies an incorrect trigger
+type. With a bit of luck, there are no such systems.
+
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Esben Haabendal <esben@geanix.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: mma8452: Optimize struct mma8452_data member orders
+
+Reorder struct mma8452_data members to avoid holes.
+
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Reviewed-by: Andy Shevchenko <andriy.shevchenko@intel.com>
+Signed-off-by: Esben Haabendal <esben@geanix.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: mma8452: Fix runtime PM bugs in mma8452_read()
+
+When runtime PM support was added [1], the implementation in mma8452_read()
+was done incorrectly, as it calls mma8452_drdy() before ensuring runtime pm
+has set the device active, so it can cause read from STATUS register while
+device is suspended/off. At the same time, the return value from
+i2c_smbus_read_i2c_block_data() was discarded, and the function would
+return the value returned from pm_runtime_put_autosuspend() instead.
+
+When the latter bug described above was fixed [2], another bug was
+introduced, as mma8452_read() would now leak the runtime PM reference
+counter when i2c_smbus_read_i2c_block_data() failed.
+
+This commit corrects this mess.
+
+[1] commit 96c0cb2bbfe0 ("iio: mma8452: add support for runtime power management")
+[2] commit 5bdff291d20c ("iio: accel: mma8452: handle I2C read error(s) in mma8452_read()")
+
+Fixes: 96c0cb2bbfe0 ("iio: mma8452: add support for runtime power management")
+Cc: stable@vger.kernel.org
+Signed-off-by: Esben Haabendal <esben@geanix.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: mma8452: Fix use-after-free bug in error error path
+
+If mma8452_probe() fails in iio_device_register() or later, we could end up
+with runtime suspend callback being called with a now freed device pointer.
+
+Fixes: 96c0cb2bbfe0 ("iio: mma8452: add support for runtime power management")
+Cc: stable@vger.kernel.org
+Reviewed-by: Joshua Crofts <joshua.crofts1@gmail.com>
+Signed-off-by: Esben Haabendal <esben@geanix.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: accel: mma8452: Add drive-open-drain
+
+Add new boolean to configure selected interrupt pin to open drain instead
+of the default push-pull mode.
+
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Signed-off-by: Esben Haabendal <esben@geanix.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: temperature: hid-sensor-temperature: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: pressure: hid-sensor-press: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: position: hid-sensor-custom-intel-hinge: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: orientation: hid-sensor-rotation: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: orientation: hid-sensor-incl-3d: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: magnetometer: hid-sensor-magn-3d: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: hid-sensor-als: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: light: hid-sensor-prox: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: humidity: hid-sensor-humidity: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: accel: hid-sensor-accel-3d: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: gyro: hid-sensor-gyro-3d: convert probe and teardown to devm-managed resources
+
+Convert HID IIO driver resource management to use devm-managed helpers,
+tying the lifetime of all resources to the device.
+
+HID trigger setup, IIO registration, and sensor hub callback resource
+are now managed using devm APIs. Cleanup logic previously handled
+explicitly in probe error and teardown paths.
+
+This simplifies the probe path by removing goto-based error handling,
+eliminates the remove callback entirely.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+HID: hid-sensor-hub: introduce device managed API
+
+sensor_hub_register_callback() is common API used for the HID IIO drivers,
+prepare devm API devm_sensor_hub_register_callback() to acquire resource
+during setup and release using device managed framework during drivers
+fail, unbind or remove path.
+
+Store the required callback removal context (hsdev and usage_id) in a
+dedicated struct sensor_hub_cb_devres, and register resources with
+devres framework and helper API.
+
+Suggested-by: Jonathan Cameron <jic23@kernel.org>
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: hid-sensors: introduce device managed API
+
+hid_sensor_setup_trigger() is common API used for the HID IIO drivers,
+prepare devm API devm_hid_sensor_setup_trigger() to acquire resource
+during setup and release using device managed framework during drivers
+fail, unbind or remove path.
+
+Register action with devm_add_action_or_reset() to release resource with
+devres framework.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: hid-sensors: remove unused iio_dev argument
+
+hid_sensor_remove_trigger() no longer uses the iio_dev argument.
+
+Remove the unused argument from all HID IIO drivers to match
+updated function prototype.
+
+Signed-off-by: Sanjay Chitroda <sanjayembeddedse@gmail.com>
+Acked-by: Srinivas Pandruvada <srinivas.pandruvada@linux.intel.com>
+Tested-by: Zhang Lixu <lixu.zhang@intel.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+docs: iio: ade9000: document ADE9430 support
+
+Add the ADE9430 to the list of supported devices and note that, like the
+ADE9078, it does not provide the on-chip dip/swell voltage events. Also
+note that the ADE9430 has no on-chip digital integrator and instead uses
+an external analog integrator for Rogowski coils.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ade9000: add support for ADE9430
+
+The ADE9430 is a polyphase energy metering device that is register
+compatible with the ADE9000. The differences relevant to the driver are
+the absence of the on-chip dip/swell detection and the absence of an
+on-chip digital integrator (the ADE9430 uses an external analog integrator
+for Rogowski coils, so the DICOEFF register does not exist). Its full-scale
+ADC codes are the same family-A values as the ADE9000.
+
+Add a chip_info for the ADE9430, reusing the dip/swell-less channel table
+first added for the ADE9078, and explicitly set has_digital_integrator to
+false so the DICOEFF write is skipped. Wire up the SPI and OF device tables
+and Kconfig.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ade9000: gate the DICOEFF write behind a chip_info flag
+
+Some parts in the ADE9000 family have no on-chip digital integrator and
+therefore lack the DICOEFF register; they use an external analog integrator
+for Rogowski coil current sensors. Prepare for such parts by adding a
+has_digital_integrator flag to the chip_info and only writing DICOEFF when
+it is set.
+
+Move the DICOEFF and RUN writes out of the shared initialization sequence
+into ade9000_setup() so DICOEFF can be issued conditionally while RUN still
+starts the DSP afterwards. All currently supported parts set the flag, so
+there is no functional change.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+dt-bindings: iio: adc: adi,ade9000: add adi,ade9430 compatible
+
+The ADE9430 is a polyphase energy metering device from the same family as
+the ADE9000. It is register-compatible with the ADE9000 but does not
+provide the on-chip dip/swell detection, and it has no on-chip digital
+integrator (it relies on an external analog integrator for Rogowski coil
+current sensors).
+
+Add the new compatible. No spi-max-frequency constraint is needed as the
+ADE9430 supports the same 20 MHz maximum SPI clock as the ADE9000.
+
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Reviewed-by: Rob Herring (Arm) <robh@kernel.org>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+iio: adc: ade9000: fix ADE9000 full-scale RMS and PCF codes
+
+The ADE9000 chip_info uses full-scale codes that do not match the
+datasheet. The RMS full-scale code was set to 52866837, which is the
+ADE9078 value; per the ADE9000 datasheet the xRMS/xFRMS full-scale
+reading is 52702092. The PCF full-scale code was set to 74770000, a
+value that appears in no datasheet; the ADE9000 xI_PCF/xV_PCF full-scale
+reading is 74532013.
+
+Because the IIO scale of the RMS and PCF channels is reported as
+1 / full_scale_codes, these wrong values make the affected current and
+voltage channels read about 0.3% low on real hardware. The active power
+(WATT) full-scale code was already correct and is left unchanged. These
+are the same family-A values already used by the ADE9430.
+
+Fixes: 81de7b4619fc ("iio: adc: add ade9000 support")
+Signed-off-by: Antoniu Miclaus <antoniu.miclaus@analog.com>
+Reviewed-by: Nuno Sá <nuno.sa@analog.com>
+Signed-off-by: Jonathan Cameron <jonathan.cameron@oss.qualcomm.com>
+
+ASoC: codecs: wm8994: Make mic detect functions static
+
+Now that all callers have been switched to snd_soc_component_set_jack(),
+make wm8994_mic_detect() and wm8958_mic_detect() static and unexport
+them.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-13-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: wm8962: Make wm8962_mic_detect() static
+
+Now that all callers have been switched to snd_soc_component_set_jack(),
+make wm8962_mic_detect() static and unexport it.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-12-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: wm8903: Make wm8903_mic_detect() static
+
+Now that all callers have been switched to snd_soc_component_set_jack(),
+make wm8903_mic_detect() static and unexport it.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-11-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: samsung: tobermory: Use standard callback to set jack
+
+Use snd_soc_component_set_jack() instead of the driver-specific
+wm8962_mic_detect() callback.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-10-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: samsung: midas_wm1811: Use standard callback to set jack
+
+Use snd_soc_component_set_jack() instead of the driver-specific
+wm8958_mic_detect() callback.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-9-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: samsung: littlemill: Use standard callback to set jack
+
+Use snd_soc_component_set_jack() instead of driver-specific
+wm8958_mic_detect() and wm8994_mic_detect() callbacks.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-8-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: tegra: tegra_wm8994: Use standard callback to set jack
+
+Use snd_soc_component_set_jack() instead of the driver-specific
+wm8994_mic_detect() callback.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-7-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: tegra: tegra_wm8962: Use standard callback to set jack
+
+Use snd_soc_component_set_jack() instead of the driver-specific
+wm8962_mic_detect() callback.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-6-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: tegra: tegra_wm8903: Use standard callback to set jack
+
+Use snd_soc_component_set_jack() instead of the driver-specific
+wm8903_mic_detect() callback.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-5-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: wm8994: Implement set_jack callback
+
+Add set_jack callback to the component driver so machine drivers
+can use the standard snd_soc_component_set_jack() API instead of
+driver-specific wm8994_mic_detect() and wm8958_mic_detect() helpers.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-4-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: wm8962: Implement set_jack callback
+
+Add set_jack callback to the component driver so machine drivers
+can use the standard snd_soc_component_set_jack() API instead of
+the driver-specific wm8962_mic_detect() helper.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-3-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: wm8903: Implement set_jack callback
+
+Add set_jack callback to the component driver so machine drivers
+can use the standard snd_soc_component_set_jack() API instead of
+the driver-specific wm8903_mic_detect() helper.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261026201915.57184-2-amade@asmblr.net
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: mediatek: mt8188: Suspend the AFE across system sleep
+
+The AFE only has runtime PM callbacks. When a stream is open across
+system suspend, the AFE stays runtime active, so its clocks stay enabled
+and its register cache isn't marked dirty, while its power domain is
+turned off in the noirq phase. On resume, the deferred card resume work
+powers the DAPM widgets back up and writes the AFE registers, whose
+clocks are off after the domain was power cycled. The write stalls the
+bus and the system hangs.
+
+Force the AFE into runtime suspend for system sleep, and back to its
+previous state on resume, so that the domain sidebands, the clocks and
+the register cache are restored before anything touches the AFE.
+
+Fixes: bf106bf09376 ("ASoC: mediatek: mt8188: add platform driver")
+Signed-off-by: Michał Kopeć <michal@nozomi.space>
+Link: https://patch.msgid.link/20261016161455.194400-1-michal@nozomi.space
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: qcom: storm: Fix of_node_put leak on error path
+
+In storm_parse_of(), if the codec phandle is not found, the function
+returns -EINVAL without releasing the CPU phandle that was obtained
+earlier via of_parse_phandle(). Since storm_dai_link is a static struct,
+the leaked reference persists. On a probe retry, the CPU of_node would
+be overwritten by a new of_parse_phandle() call, losing the reference
+to the previous one.
+
+Fix this by calling of_node_put(dai_link->cpus->of_node) before
+returning -EINVAL when the codec phandle is not found.
+
+Fixes: 79119c798649 ("ASoC: qcom: Add Storm machine driver")
+Signed-off-by: Tang Bin <tangbin@cmss.chinamobile.com>
+Reviewed-by: Srinivas Kandagatla <srinivas.kandagatla@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261025081610.2675-1-tangbin@cmss.chinamobile.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: ntp8835: Fix hw_params return values
+
+snd_soc_component_update_bits() returns 1 when the register is
+updated successfully. Treating this as an error causes
+ntp8835_hw_params() to return early with a positive value, skipping
+the remaining configuration.
+
+ASoC expects .hw_params() to return 0 on success to mark the
+operation as completed.
+
+Check for negative errors and return 0 on success.
+
+Fixes: dc9004ea273a ("ASoC: codecs: Add NeoFidelity NTP8835 codec")
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261022102638.38606-2-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: ntp8918: Fix hw_params return values
+
+snd_soc_component_update_bits() returns 1 when the register is
+updated successfully. Treating this as an error causes
+ntp8918_hw_params() to return early with a positive value, skipping
+the remaining configuration.
+
+ASoC expects .hw_params() to return 0 on success to mark the
+operation as completed.
+
+Check for negative errors and return 0 on success.
+
+Fixes: 2bd61fff3e93 ("ASoC: codecs: Add NeoFidelity NTP8918 codec")
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261022102638.38606-1-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: Intel: bytcr_rt5640: Add missing return after put_device()
+
+In the fallback i2c_client path, when i2c_verify_client() fails, the
+code calls put_device(codec_dev) to drop the device reference but does
+not return an error. Instead, it falls through and stores the
+already-dereferenced pointer in priv->codec_dev. This leads to two
+problems:
+
+1. The code continues to use codec_dev after its reference was dropped,
+   accessing potentially freed memory (use-after-free).
+2. The remove function calls put_device(priv->codec_dev) again,
+   resulting in a double-put that unbalances the device reference count.
+
+Fix this by adding 'return -ENODEV;' after put_device(codec_dev) to
+abort the probe cleanly when the fallback device is not a valid
+i2c_client.
+
+Fixes: 4a8b3a682be9 ("ASoC: Intel: bytcr_rt5640: fallback mechanism if MCLK is not enabled")
+Signed-off-by: Tang Bin <tangbin@cmss.chinamobile.com>
+Link: https://patch.msgid.link/20261025032910.2439-1-tangbin@cmss.chinamobile.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: wm8994: Handle hw_params return value
+
+snd_soc_component_update_bits() may return 1 when the register value
+changes, but ASoC only marks the DAI hw_params as done when .hw_params()
+returns 0.
+
+Propagate negative errors and return 0 on success.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261023090157.518032-5-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: tfa989x: Handle hw_params return value
+
+snd_soc_component_update_bits() may return 1 when the register value
+changes, but ASoC only marks the DAI hw_params as done when .hw_params()
+returns 0.
+
+Propagate negative errors and return 0 on success.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261023090157.518032-4-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: si476x: Handle hw_params return value
+
+snd_soc_component_update_bits() may return 1 when the register value
+changes, but ASoC only marks the DAI hw_params as done when .hw_params()
+returns 0.
+
+Propagate negative errors and return 0 on success.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261023090157.518032-3-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codec: cs4341: Handle hw_params return value
+
+snd_soc_component_update_bits() may return 1 when the register value
+changes, but ASoC only marks the DAI hw_params as done when .hw_params()
+returns 0.
+
+Propagate negative errors and return 0 on success.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261023090157.518032-2-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+dt-bindings: mfd: twl4030-audio: document preferred name for external mute
+
+Proper names for GPIOs should use "-gpios" suffix. Now that the
+twl4030 codec driver has been converted to use GPIO descriptors in
+commit 178c169a30b0 ("ASoC: codec: twl4030: Convert to GPIO
+descriptors"), update the binding documentation to list
+"ti,hs_extmute-gpios" as the preferred property name and mark
+"ti,hs_extmute_gpio" as deprecated.
+
+Signed-off-by: Dmitry Torokhov <dmitry.torokhov@gmail.com>
+Link: https://patch.msgid.link/20261027-twl4030-extmute-v2-2-c7e0c90509a1@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: twl4030: fix external mute GPIO lookup
+
+The twl4030-codec platform device instantiated by the twl4030-audio MFD
+core does not have its own of_node or fwnode assigned; its device tree
+properties reside in the "codec" child node of the parent MFD device
+node.
+
+Because of this, devm_gpiod_get_optional() called on the codec device
+never locates the external mute GPIO. Furthermore, previous board param
+handling only marked external mute active when the legacy
+"ti,hs_extmute_gpio" property was present, ignoring the standard
+"ti,hs_extmute-gpios" property when "ti,hs_extmute" was absent, and set
+hs_extmute even if GPIO acquisition subsequently failed.
+
+Switch to fwnode APIs to parse board properties directly inside
+twl4030_get_board_params(), fold the helper function into it, and
+acquire the GPIO descriptor directly from the "codec" child firmware
+node using devm_fwnode_gpiod_get_optional() with the "ti,hs_extmute"
+connection ID, removing the redundant legacy property check.
+
+Fixes: 178c169a30b0 ("ASoC: codec: twl4030: Convert to GPIO descriptors")
+Signed-off-by: Dmitry Torokhov <dmitry.torokhov@gmail.com>
+Link: https://patch.msgid.link/20261027-twl4030-extmute-v2-1-c7e0c90509a1@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: img: img-spdif-out: Fix double clock disable on probe failure
+
+If registering the component or the PCM fails, the error path of
+img_spdif_out_probe checks the runtime PM status and suspends the device
+by hand before calling pm_runtime_disable(). By then, the asynchronous
+suspend request queued by pm_runtime_put() may still be pending or
+running, so the suspend callback can run twice and disable the ref and
+sys clocks twice.
+
+Disable runtime PM first, as img_spdif_out_dev_remove does. This cancels
+the suspend request queued by pm_runtime_put() if it is still pending,
+or waits for it to finish if it is already running, so the status is
+stable when checked and the suspend callback runs only once.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261027104417.7150-3-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: img: img-i2s-out: Fix double clock disable on probe failure
+
+If registering the component or the PCM fails, the error path of
+img_i2s_out_probe() checks the runtime PM status and suspends the device
+by hand before calling pm_runtime_disable(). By then, the asynchronous
+suspend request queued by pm_runtime_put() may still be pending or
+running, so the suspend callback can run twice and disable the ref and
+sys clocks twice.
+
+Disable runtime PM first, as img_i2s_out_dev_remove() does. This cancels
+the suspend request queued by pm_runtime_put() if it is still pending,
+or waits for it to finish if it is already running, so the status is
+stable when checked and the suspend callback runs only once.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261027104417.7150-2-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: loongson: Handle clock enable errors in set_fmt
+
+loongson_i2s_set_fmt() treats all clock enable errors as timeouts,
+warns, and returns success. This hides errors other than -ETIMEDOUT.
+
+Preserve the existing behaviour for -ETIMEDOUT, but propagate other
+errors. Also clear MASTER, MCLK_EN and MSB on the error path to
+clean up the controller state, including when the clock provider
+format is invalid.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261028104138.26973-4-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: loongson: Use FIELD_PREP() for register fields
+
+Use FIELD_PREP() to set the bit fields in the I2S configuration
+registers instead of open-coded shifts.
+
+This makes the register field assignments clearer and consistent
+between revision 0 and revision 1.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261028104138.26973-3-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: loongson: Fix IISConfig0 update in hw_params for rev 1
+
+On revision 1 controllers, loongson_i2s_hw_params() reads LS_I2S_CFG
+and ORs the new LR_LEN, BCLK_RATIO and RES_DEPTH values into it
+without clearing the old ones.
+
+The first stream after boot is configured correctly, but any later
+stream with a different rate or sample width ends up with a mix of
+old and new bits, so it may run with the wrong rate or sample width.
+
+Use regmap_update_bits() to replace LR_LEN, BCLK_RATIO and the
+RES_DEPTH field for the current direction while preserving the
+other direction's RES_DEPTH field.
+
+Fixes: d84881e06836 ("ASoC: Add support for Loongson I2S controller")
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261028104138.26973-2-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: img: img-spdif-in: Fix clock leak on probe failure
+
+The error path of img_spdif_in_probe() only suspends the device by hand
+when runtime PM is not enabled, and otherwise relies on the asynchronous
+suspend request queued by pm_runtime_put(). The pm_runtime_disable()
+call that follows cancels that request if it is still pending, leaving
+the sys clock enabled. This happens in particular when the reset
+control lookup returns -EPROBE_DEFER.
+
+Disable runtime PM first and then suspend the device by hand if it is
+not suspended, as img_spdif_in_dev_remove() does. On the -EPROBE_DEFER
+path, call pm_runtime_put_noidle() directly and drop the err_pm_put
+label, as there is no point in queuing a suspend request that gets
+cancelled right away.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261028104223.27007-3-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: img: img-i2s-in: Fix clock leak on probe failure
+
+The error path of img_i2s_in_probe() only suspends the device by hand
+when runtime PM is not enabled, and otherwise relies on the
+asynchronous suspend request queued by pm_runtime_put(). The
+pm_runtime_disable() call that follows cancels that request if it is
+still pending, leaving the sys clock enabled. This happens in particular
+when the reset control lookup returns -EPROBE_DEFER.
+
+Disable runtime PM first and then suspend the device by hand if it is
+not suspended, as img_i2s_in_dev_remove() does. On the -EPROBE_DEFER
+path, use pm_runtime_put_noidle() instead of pm_runtime_put(), as there
+is no point in queuing a suspend request that gets cancelled right away.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261028104223.27007-2-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+regcache: maple: Don't overflow the register number when inserting
+
+When inserting a previously uncached register into the maple cache we
+check for adjacent blocks of registers above and below the register
+number we are inserting and merge there.  Currently we check for reg - 1
+and reg + 1 without worrying about if reg is 0 or UINT_MAX, meaning that
+the register number will overflow and we could consider a block at the
+other extremity of possible register numbers adjacent.  Avoid doing this
+by clamping to 0 and UINT_MAX, if we do this then our search for an
+adjacent block will fail as we will be looking for the register number
+we are trying to insert.
+
+The current behaviour means that in the event that we do attempt to
+add 0 and merge it with a block at UINT_MAX kmalloc_array() rejects the
+allocation for being absurdly large, this results in us failing the
+write.  Such register maps are very unlikely due to the normal patterns
+of register design and the fact that register numbers usually have less
+bits than an int.
+
+Link: https://patch.msgid.link/20261026-regmap-maple-bounds-v1-1-446f3eb8d406@kernel.org
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: jz4740-i2s: Add support for the X1600
+
+The X1600's AIC is the X1000's, with two differences.
+
+Its I2SDIV register holds the bit clock divider itself, not the divider
+minus one, and keeps only even values ("The ODD-number value will be
+floor to EVEN-number value", X1600 programming manual, 9.7.2.6). The
+driver writes div - 1 and, from a 22.5792 MHz clock, asks for 44.1 kHz
+with 7: the register keeps 6, and the stream plays at 58.8 kHz (measured
+on a HiBy R1 from the PCM hardware pointer: 44,100 expected, 58,700
+observed).
+
+It has no MONO_TO_STEREO: AICCR bit 11 is reserved. What makes a stream
+mono is the channel count in AICCR bits 26:24 (0 for mono, 1 for
+stereo), which the driver never writes. Left at 1, the AIC takes a mono
+stream two samples per frame, as left and right, so it plays an octave
+high and ends in half the time. The X1000 manual has the same field next
+to its MONO_TO_STEREO bit; the X1000 is left as it is.
+
+Add an X1600 entry that picks even dividers, writes them as they are and
+sets the channel field instead of MONO_TO_STEREO.
+
+Tested on a HiBy R1 (Ingenic X1600) with a CS43131 DAC, on v7.3: 44.1
+and 48 kHz run at the right rate, and a 6 s mono stream takes 6 s and is
+heard on both channels, the same with bit 11 set or clear.
+
+Signed-off-by: Olivier Louvignes <olivier@mgcrea.io>
+Link: https://patch.msgid.link/20261024214438.33342-3-olivier@mgcrea.io
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: dt-bindings: ingenic,aic: Add the X1600
+
+The X1600's AIC is the X1000's, but its bit clock divider and its mono
+handling differ (see the next patch). Give it its own compatible, with
+no fallback.
+
+Signed-off-by: Olivier Louvignes <olivier@mgcrea.io>
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261024214438.33342-2-olivier@mgcrea.io
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: core: Warn about controls whose register fields overlap
+
+A control that writes part of another control's register field also
+changes that control. Usually the bits it was meant to own are then out
+of reach. 26 of these were fixed in codec drivers this cycle. Most
+dated back to the first version of the driver.
+
+So check each control as it is added. If it shares a register with a
+control of the same component, and the two fields overlap but are not
+the same, print a warning. Identical fields are not reported, as some
+drivers expose one field under two names.
+
+Only controls with the volsw, volsw_sx and enum_double put callbacks
+are checked. For other controls the bits written are not known.
+
+Add a KUnit test for the field calculation.
+
+Suggested-by: Mark Brown <broonie@kernel.org>
+Link: https://lore.kernel.org/all/0fefbfe1-021b-46b2-8945-15956e75e37f@sirena.org.uk/
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: HyeongJun An <sammiee5311@gmail.com>
+Link: https://patch.msgid.link/20261019051321.2973771-1-sammiee5311@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+regcache: rbtree: Restore async flag when exiting on error
+
+rbtree cache syncs run with asynchronous I/O enabled, this is indicated
+by setting the async flag on the regmap.  During a normal exit we reset
+to synchronous mode but if we exit early due to an error this restore is
+missed and the regmap is left in async mode.  Reset the flag on error as
+well.
+
+Link: https://patch.msgid.link/20261026-regcache-rbtree-restore-sync-v1-1-2ef0e9d57ec6@kernel.org
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+regcache: Add test for bounds checking of regcache drop requests
+
+Validate that regcache_drop_region() rejects regions with a minimum
+greater than the maximum.
+
+Link: https://patch.msgid.link/20261026-regmap-drop-region-min-max-v1-2-2c28637ede23@kernel.org
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+regcache: Validate bounds of regcache drop requests
+
+It is not valid for a caller to try to drop a range of registers from
+the cache where the minimum register is greater than the maximum
+register, and doing so is likely to trigger bugs in the caches.  Reject
+such invalid inputs.
+
+Link: https://patch.msgid.link/20261026-regmap-drop-region-min-max-v1-1-2c28637ede23@kernel.org
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+regulator: sgm3804: handle gpiod_get_value_cansleep() error returns
+
+sgm3804_sync_regcache_state() evaluated !gpiod_get_value_cansleep(...) to
+check if the enable GPIOs were down.
+
+gpiod_get_value_cansleep() returns 1 if active, 0 if inactive, and a
+negative error code (e.g. -EIO or -EINVAL) on failure. Evaluating
+!gpiod_get_value_cansleep(...) treats a negative error code as boolean
+false, swallowing GPIO read failures and misinterpreting a failed read as
+an active GPIO. This improperly attempts to sync regcache registers
+when the IC may be powered down.
+
+Fix this by capturing the return values of gpiod_get_value_cansleep() for
+both positive and negative rails and propagating any error immediately.
+In addition, replace mutex_init() with devm_mutex_init() in probe().
+
+Fixes: 0c47e1a8cf5d ("regulator: add SGM3804 Dual Output driver")
+Signed-off-by: Surendra Singh Chouhan <kr494167@gmail.com>
+Reviewed-by: Neil Armstrong <neil.armstrong@linaro.org>
+Link: https://patch.msgid.link/20260724024625.11057-1-kr494167@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+bpf: Check the offset in bpf_skb_generic_{push,pop}()
+
+To make room for len bytes at offset off, bpf_skb_generic_push() moves the
+first off bytes and clears len bytes after them. It assumes that the first
+off bytes are in the linear part. But in bpf_skb_adjust_room() off can be
+the end of the IP header, and this header can be in a frag. Then the
+function reads and writes after skb->tail, and can damage skb_shared_info.
+
+bpf_skb_generic_pop() checks off + len, but this u32 sum can wrap to a
+small value. bpf_skb_adjust_room() and bpf_skb_change_proto() calculate off
+from skb_mac_header_len(). This length is a very large u32 when
+network_header < mac_header. Then the check can pass, and memmove() reads
+and writes far outside the skb.
+
+Return -ENOMEM from both functions, like the present check, when
+off > skb->len. Thus the sum cannot wrap. In bpf_skb_generic_push() also
+pull the first off bytes into the linear part. Now bpf_skb_adjust_room()
+fails when a prog grows an skb that ends before off. network_header stays
+wrong.
+
+Fixes: 6578171a7ff0 ("bpf: add bpf_skb_change_proto helper")
+Fixes: 2be7e212d541 ("bpf: add bpf_skb_adjust_room helper")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-28-alexei.starovoitov@gmail.com
+
+bpf: Use the inner transport header after a decap
+
+If skb->encapsulation is set, qdisc_pkt_len_segs_init() reads the TCP
+header of a GSO packet at skb->inner_transport_header. Otherwise it uses
+skb->transport_header. A decap with BPF_F_ADJ_ROOM_DECAP_L4_{GRE,UDP}
+removes the outer transport header. It clears skb->encapsulation if no
+tunnel flag remains in gso_type. The result in BPF_ADJ_ROOM_MAC mode is:
+
+  before  | MAC | outer IP | GRE | inner IP | TCP | payload
+          transport_header ^                ^ inner_transport_header
+  after                    | MAC | inner IP | TCP | payload
+                transport_header ^          ^ inner_transport_header
+
+Then qdisc_pkt_len_segs_init() reads the inner IP header as a TCP header.
+Thus the kernel can drop a valid packet with SKB_DROP_REASON_SKB_BAD_GSO.
+
+Copy skb->inner_transport_header to skb->transport_header when a decap
+clears skb->encapsulation. Keep skb->transport_header if it is larger. This
+occurs if nothing sets the inner field. At tc ingress nothing changes for
+IPIP or GRO packets. Both fields are at the TCP header there.
+
+Fixes: ec20dee2f2c4 ("bpf: Clear decap state on skb_adjust_room shrink path")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-27-alexei.starovoitov@gmail.com
+
+bpf: Move the transport header with the moved headers
+
+bpf_skb_net_hdr_pop() removes len bytes at offset off.
+bpf_skb_net_hdr_push() does the opposite.
+
+           skb->data       off
+  before   | A             | removed | B            |
+  after              | A             | B            |
+                     skb->data       off
+
+mac_header and network_header move with A. transport_header moves only when
+it is equal to network_header. inner_transport_header never moves. This is
+correct only for a header in B. In bpf_lwt_seg6_adjust_srh()
+transport_header is in A. bpf_skb_adjust_room() can remove both transport
+headers. With an incorrect header offset, the stack can drop the skb or
+read outside of it.
+
+Also move transport_header with A when it is in A. Set it to offset off
+when it is in the removed bytes. In BPF_ADJ_ROOM_MAC mode it is then equal
+to network_header. Do not unset it, because skb_gso_validate_mac_len() uses
+it without a check. After a removal, set inner_transport_header to off when
+it is not in B and skb->encapsulation is set. A has only outer headers.
+
+Fixes: fe94cc290f53 ("bpf: Add IPv6 Segment Routing helpers")
+Fixes: 868d523535c2 ("bpf: add bpf_skb_adjust_room encap flags")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-26-alexei.starovoitov@gmail.com
+
+bpf: Don't let lwt_in progs call into IPv6 when it is disabled
+
+With ipv6.disable=1, inet6_init() returns before it registers any pernet
+subsystem. Thus net->ipv6.devconf_all and net->ipv6.seg6_data stay NULL.
+IS_ENABLED(CONFIG_IPV6) only says that the code is built in.
+bpf_lwt_input_reroute() and bpf_push_seg6_encap() call into IPv6, but do
+not test ipv6_mod_enabled(). An lwt_in prog also runs with ipv6.disable=1,
+and skb->protocol == htons(ETH_P_IPV6) does not prove that IPv6 is enabled.
+Thus the kernel dereferences NULL and crashes.
+
+Return -EAFNOSUPPORT before these calls if ipv6_mod_enabled() is false.
+BPF_LWT_REROUTE then drops an IPv6 skb. With IPv6 enabled nothing changes.
+
+The first Fixes tag is for bpf_push_seg6_encap(), which never had this
+test. The second tag is for bpf_lwt_input_reroute(). Until that commit it
+used ipv6_stub, which returned -EAFNOSUPPORT with ipv6.disable=1.
+
+Fixes: fe94cc290f53 ("bpf: Add IPv6 Segment Routing helpers")
+Fixes: ad84b1eefe28 ("bpf: remove ipv6_bpf_stub completely and use direct function calls")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-25-alexei.starovoitov@gmail.com
+
+bpf: Require BPF_LWT_REROUTE when an lwt_in prog changes the protocol
+
+When an lwt_in prog returns BPF_OK, bpf_input() calls orig_input(), the
+input handler of the route. This handler is for one IP version and needs a
+dst of the same family. But BPF_LWT_ENCAP_IP lets the prog push a header of
+the other IP version and thus change skb->protocol. Then the handler reads
+and changes a header of the other IP version. The push of an SRH also
+replaces the dst, because seg6_lookup_nexthop() puts an rt6_info into the
+skb. Then ip_forward() uses the rt6_info as a struct rtable.
+
+Drop the skb with -EINVAL when skb->protocol changes, as bpf_xmit() does.
+Drop it also when the family of the dst changes, because skb->protocol does
+not always show this change. Today no such skb leaves as the prog made it.
+A prog works as before if it returns BPF_LWT_REROUTE, or if it pushes an
+SRH on an IPv6 route.
+
+The commit in the first Fixes tag lets a prog change skb->protocol. The
+commit in the second tag adds the check to bpf_xmit() only.
+
+Fixes: 52f278774e79 ("bpf: implement BPF_LWT_ENCAP_IP mode in bpf_lwt_push_encap")
+Fixes: 3bd0b15281af ("bpf: add handling of BPF_LWT_REROUTE to lwt_bpf.c")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-24-alexei.starovoitov@gmail.com
+
+bpf: Reset skb->cb after an lwt prog pushes an IP header
+
+IPCB(skb)->opt holds the offsets from the network header to the IPv4
+options. But bpf_lwt_push_ip_encap() moves the network header and does not
+change IPCB(skb). Then ip_forward_options() and __ip_options_echo() use the
+old offsets on the pushed header. Thus the kernel corrupts the skb and the
+stack. If the family changes, the kernel also reads IP6CB(skb) as
+IPCB(skb), or the reverse. With CONFIG_IPV6_MIP6, it reads IPSKB_FORWARDED
+as frag_max_size and adds a needless fragment header.
+
+Reset skb->cb after the prog. bpf_lwt_push_ip_encap() cannot do it, because
+bpf_prog_run_save_cb() can restore skb->cb. For IPv4 in IPv4, clear
+IPCB(skb)->opt as ip_tunnel_xmit() does. If the family changes, clear the
+cb of the new family but keep iif, because ip6_forward() gets the input
+device from it. Behind a VRF, skb->skb_iif is the VRF device and cannot
+replace iif. Do nothing for IPv6 in IPv6, as in seg6_do_srh_encap().
+
+Do the reset in bpf_input() only after a push. Without a push,
+ip_forward_options() needs the offsets. Do it in bpf_xmit() before each
+reroute, because an lwt_xmit prog can also change the options. Thus after a
+reroute without a push, ip_options_fragment() leaves the options in all
+fragments, and ICMP errors echo none. After BPF_OK or BPF_REDIRECT the skb
+goes to a device, thus bpf_xmit() does no reset. The inner IPv4 checksum
+can still be wrong after ip_rcv_options() changes an option.
+
+Fixes: 52f278774e79 ("bpf: implement BPF_LWT_ENCAP_IP mode in bpf_lwt_push_encap")
+Reported-by: Xiang Mei <xmei5@asu.edu>
+Suggested-by: Daniel Borkmann <daniel@iogearbox.net>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-23-alexei.starovoitov@gmail.com
+
+bpf: Don't leave a stale MAC header in bpf_lwt_push_ip_encap()
+
+With BPF_LWT_ENCAP_IP, bpf_lwt_push_encap() pushes a new IP header. The new
+header overwrites the MAC header of a received skb. But skb->mac_header
+continues to point to the same bytes. Code that reads the MAC header after
+the push, for example netfilter, gets bytes of the new header.
+
+  before the push                        | MAC header  | old IP | payload
+                                         ^ mac_header  ^ network_header
+  today                            | new header        | old IP | payload
+                    network_header ^     ^ mac_header
+  this patch, lwt_in | MAC header  | new header        | old IP | payload
+                     ^ mac_header  ^ network_header
+  this patch, lwt_xmit             | new header        | old IP | payload
+                    network_header ^     mac_header is not set
+
+For lwt_in, move the MAC header in front of the new header before the
+memcpy(), as __seg6_do_srh_encap() does. skb_cow_head() already reserves
+len + skb->mac_len bytes.
+
+For lwt_xmit, the output path makes a new MAC header. Thus mark
+skb->mac_header as not set. This is the state of a locally generated skb.
+
+Fixes: 52f278774e79 ("bpf: implement BPF_LWT_ENCAP_IP mode in bpf_lwt_push_encap")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-22-alexei.starovoitov@gmail.com
+
+bpf: Move the MAC header in bpf_lwt_seg6_adjust_srh()
+
+bpf_skb_net_hdr_push() and bpf_skb_net_hdr_pop() change skb->data and
+skb->mac_header by len. That is correct in a tc prog, where skb->data is
+the MAC header. But bpf_lwt_seg6_adjust_srh() calls them in an End.BPF
+prog, where skb->data is the network header. The MAC header does not move:
+
+  before push  |       free       | MAC header   | IPv6 | SRH | payload
+               ^ head             ^ mac_header   ^ data
+  today        |       free       | MAC h| IPv6 | SRH   + len | payload
+               ^ head     ^ mac_header   ^ data
+  this patch   |   free   | MAC header   | IPv6 | SRH   + len | payload
+               ^ head     ^ mac_header   ^ data
+
+Users of skb_mac_header() get incorrect bytes until __dev_queue_xmit() sets
+skb->mac_header again. skb_cow_head() reserves only len bytes. Thus the
+16-bit offset skb->mac_header can wrap. A push also changes the "not set"
+value. In both cases skb_mac_header() points after the skb.
+
+Move the MAC header too. Pass len + skb->mac_len to skb_cow_head(). Keep
+the "not set" value. The second Fixes tag is for this case. Since that
+commit an End.BPF prog can get an skb with skb->mac_header not set.
+
+Fixes: fe94cc290f53 ("bpf: Add IPv6 Segment Routing helpers")
+Fixes: 20a081b7984c ("seg6: add VRF support for SRv6 End.DT6 behavior")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-21-alexei.starovoitov@gmail.com
+
+bpf: Don't look for the SRH again in the End.BPF helpers
+
+A packet can have two SRHs. Thus input_action_end_bpf() uses
+IP6_FH_F_SKIP_RH to skip routing headers with segments_left 0. The helpers
+bpf_lwt_seg6_store_bytes() and bpf_lwt_seg6_adjust_srh() can reallocate the
+head of the skb. Thus they look for the SRH again, but without this flag.
+
+  +------------------------+ <- the helpers: srh_state->srh
+  | SRH 1, segments_left 0 |
+  +------------------------+ <- input_action_end_bpf(): srh_state->srh
+  | SRH 2                  |    and srh_state->hdrlen
+  +------------------------+
+
+Then the helpers check offset against the wrong limits. If a helper changes
+TLVs, seg6_bpf_has_valid_srh() writes the length of SRH 2 to SRH 1.
+
+Neither helper changes the offset of the SRH from skb->data. Calculate the
+new address from this offset. To add IP6_FH_F_SKIP_RH is not sufficient,
+because advance_nextseg() can set segments_left of SRH 2 to 0. The helper
+bpf_lwt_seg6_action() can change the headers and still looks for the SRH.
+
+Fixes: fbbc5bc2ab8c ("seg6: ignore routing header with segments left equal to 0")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-20-alexei.starovoitov@gmail.com
+
+bpf: Limit the SRH length in bpf_lwt_seg6_adjust_srh()
+
+bpf_lwt_seg6_adjust_srh() lets an End.BPF prog change the size of the TLVs
+in the SRH. The helper keeps the SRH length in srh_state->hdrlen, in bytes
+and without the first 8 bytes. Later seg6_bpf_has_valid_srh() writes it to
+srh->hdrlen, an 8-bit field in units of 8 bytes. But srh_state->hdrlen has
+no upper limit, and the cast to u8 can truncate it. After that,
+seg6_validate_srh() gets the SRH length from srh->hdrlen, and thus it can
+accept the SRH. Then srh->hdrlen is too small, and a parser reads TLVs as
+the subsequent header.
+
+Return -EFAULT when the new srh_state->hdrlen is larger than 2040, the
+largest length that srh->hdrlen can hold. To replace a TLV in the largest
+SRH, a prog can no longer add bytes first. It must remove bytes first.
+
+Fixes: fe94cc290f53 ("bpf: Add IPv6 Segment Routing helpers")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-19-alexei.starovoitov@gmail.com
+
+bpf: Set a dst for test runs of lwt_in progs
+
+When an lwt prog runs on a route, the skb always has a dst. To push an SRH,
+bpf_lwt_push_encap() reads the device from this dst. But
+bpf_prog_test_run_skb() sets a dst for lwt_xmit progs only. Thus the helper
+dereferences a NULL dst in a test run of an lwt_in prog.
+
+Set the same dst, ip6_null_entry, for lwt_in progs. When IPv6 is disabled
+or not built, their test run now fails with -EOPNOTSUPP too. An lwt_out
+prog cannot call this helper.
+
+Fixes: fe94cc290f53 ("bpf: Add IPv6 Segment Routing helpers")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-18-alexei.starovoitov@gmail.com
+
+bpf: Reject non-IPv6 packets in BPF_LWT_ENCAP_SEG6
+
+The mode BPF_LWT_ENCAP_SEG6 of bpf_lwt_push_encap() pushes an IPv6 header
+and an SRH, and it replaces the dst. The SRH says that IPv6 follows, and
+skb->protocol does not change. Thus the mode assumes an IPv6 packet, but an
+lwt_in prog also runs for IPv4 packets. After the prog, bpf_input() calls
+orig_input() of the old dst. This IPv4 handler reads the pushed headers as
+IPv4. It can write after the packet data, and the kernel crashes.
+
+                 after the push         orig_input() expects
+                 ---------------------  --------------------
+  skb->protocol  ETH_P_IP               ETH_P_IP
+  dst            rt6_info               rtable
+  packet         | IPv6 | SRH | IPv4 |  | IPv4 |
+
+The mode BPF_LWT_ENCAP_SEG6_INLINE returns -EBADMSG for non-IPv6 packets.
+Apply this check to both modes. End.BPF does not change, because
+seg6_local_input() drops non-IPv6 packets.
+
+Fixes: fe94cc290f53 ("bpf: Add IPv6 Segment Routing helpers")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-17-alexei.starovoitov@gmail.com
+
+bpf: Don't let bpf_skb_adjust_room() raise gso_size to GSO_BY_FRAGS
+
+When bpf_skb_adjust_room() shrinks a TCP GSO skb, it adds the number of
+removed bytes to gso_size. gso_size has 16 bits, and nothing checks the
+sum. Thus gso_size can wrap to 0 or to a small size, or it can be
+GSO_BY_FRAGS. GSO_BY_FRAGS is not a size. It tells skb_segment() to read
+the length of each segment from the frag_list. If the TCP GSO skb has no
+frag_list, skb_segment() dereferences a NULL pointer.
+
+Return -ENOTSUPP and do not change the skb if the sum is GSO_BY_FRAGS or
+larger. With BPF_F_ADJ_ROOM_FIXED_GSO the helper does not change gso_size,
+so it shrinks the skb as before.
+
+Fixes: 2be7e212d541 ("bpf: add bpf_skb_adjust_room helper")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-16-alexei.starovoitov@gmail.com
+
+bpf, cgroup: Keep the skb network offset signed
+
+cgroup_skb progs see a packet from its network header. While they run,
+__cgroup_bpf_run_filter_skb() moves skb->data there. It assumes that the
+network header is not after skb->data. It negates skb_network_offset(skb)
+and pushes skb->data by this offset. The offset is an unsigned int.
+
+But ip6mr_cache_report() and bpf_lwt_xmit_reroute() can pass an skb that
+has data before the network header. Then the offset wraps. On a 64-bit
+kernel skb->data is then far below skb->head.
+
+skb->len has 32 bits and wraps to the correct value, thus only skb->data is
+wrong. A read of packet data faults or gets other memory.
+
+Keep the offset in an int. Pull skb->data when the network header is after
+it. Otherwise push it, as today.
+
+Fixes: 3007098494be ("cgroup: add support for eBPF programs")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-15-alexei.starovoitov@gmail.com
+
+bpf: Require prog fd or capability for cgroup detach
+
+Since the commit below a cgroup prog detach does not require CAP_NET_ADMIN.
+The fd of the attached prog gives the permission instead. But the detach
+requires this fd only with BPF_F_ALLOW_MULTI. Without this flag a cgroup
+has only one prog per attach type. Then find_detach_entry() returns this
+prog and does not compare it with the prog of the caller. Thus the kernel
+detaches this prog for a caller with neither the fd nor a capability.
+
+Compare the two progs. If they are different, require CAP_NET_ADMIN or
+CAP_SYS_ADMIN in the initial user namespace. The error is -EPERM. A detach
+from tcx or netkit without a prog fd already requires these capabilities.
+With BPF_F_ALLOW_MULTI nothing changes.
+
+Without these capabilities, a caller of bpf_prog_detach() of libbpf must
+now use bpf_prog_detach2() with the fd of the attached prog.
+
+Fixes: 2c78ee898d8f ("bpf: Implement CAP_BPF")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-14-alexei.starovoitov@gmail.com
+
+selftests/bpf: Test the arguments of an extension prog
+
+An extension must not expect more of its arguments than the callers of the
+replaced function provide. It must fail if it expects more memory, a
+non-NULL pointer or another kind of argument. The same argument, less
+memory or a pointer that can be NULL must pass. Test check_ext_args() at
+load and at attach to another function of the same target prog. The load
+must fail with the message of the check, and the attach with -EINVAL.
+
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-13-alexei.starovoitov@gmail.com
+
+bpf: Compare the arguments of an extension with those of its target
+
+An extension replaces its target, a global function of another prog. From
+BTF, btf_prepare_func_args() derives the kind of each argument, such as the
+context, memory of a given size or a kernel object. The verifier checks the
+callers with the BTF of the target and the extension with its own BTF.
+
+Only btf_check_func_type_match() compares the two prototypes. For a pointer
+to a struct, it compares only the struct names and assumes that the pointer
+is the context. That was true until the commit below added pointers to
+memory. Later the __arg_* tags added more kinds. Thus an extension can rely
+on more than the callers guarantee (size, not NULL, kind). Then what the
+verifier proved for it is false at run time.
+
+Keep the result of btf_prepare_func_args() in bpf_func_info_aux and compare
+the two results at load and on attach to another target. Return -EINVAL
+unless the kind and the BTF id are the same and the memory is not larger.
+The extension can also accept NULL where the callers never pass it. An
+extension with the prototype and the tags of its target loads as before. An
+argument that is the context only because of __arg_ctx needs the tag in the
+extension too. The tag __arg_untrusted or __arg_arena on the extension only
+is safe, but it is rejected because the kind differs.
+
+Fixes: e5069b9c23b3 ("bpf: Support pointers in global func args")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-12-alexei.starovoitov@gmail.com
+
+bpf: Don't turn kfunc arguments of an empty struct type into memory
+
+A kfunc can take a pointer to a struct that has only scalar members. Then
+the verifier also accepts memory of the prog: resolve_func_arg_type()
+changes ARG_PTR_TO_BTF_ID to memory of the size of the struct. An empty
+struct meets this condition too. But it is a handle for an object of
+another type. The io_uring kfuncs cast the empty struct iou_ctx to struct
+io_ring_ctx. Thus they use memory of the prog as a struct io_ring_ctx.
+
+Keep ARG_PTR_TO_BTF_ID for a pointer to an empty struct. Then the verifier
+accepts only a PTR_TO_BTF_ID of that struct, such as the ctx argument of
+loop_step(). Only one other kfunc takes an empty struct, struct
+bpf_ws_lock. It releases this argument, and the verifier does not change an
+argument that the kfunc releases. Add the rule to kfuncs.rst.
+
+Fixes: ec02fe217fa6 ("io_uring/bpf-ops: restrict ctx access to BPF")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-11-alexei.starovoitov@gmail.com
+
+bpf: Don't turn struct arguments of KF_ACQUIRE kfuncs into memory
+
+When a kfunc takes a pointer to a struct that has only scalar members, the
+verifier also accepts memory of the prog. Then resolve_func_arg_type()
+changes ARG_PTR_TO_BTF_ID to ARG_PTR_TO_MEM. This is correct for a struct
+of parameters. But struct bpf_cpumask also has only scalar members, and the
+kernel allocates and frees it. Thus bpf_cpumask_acquire() returns memory of
+the prog as a referenced object, and bpf_cpumask_release() can free it.
+
+The verifier does not change the argument that a kfunc releases. KF_ACQUIRE
+does not say which argument is the object. Thus do not change any argument
+of a KF_ACQUIRE kfunc. Then the verifier rejects memory there. No other
+KF_ACQUIRE kfunc takes memory in an ARG_PTR_TO_BTF_ID argument. Add to
+kfuncs.rst that a KF_ACQUIRE kfunc must pair a struct of parameters with a
+__sz argument.
+
+The first commit below added the bug. Later the struct had pointers in an
+rcu_head, so the verifier rejected memory. The second commit removed them.
+
+Fixes: 516f4d3397c9 ("bpf: Enable cpumasks to be queried and used as kptrs")
+Fixes: 8e07bb9ebcd9 ("bpf: Convert bpf_cpumask to bpf_mem_cache_free_rcu.")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-10-alexei.starovoitov@gmail.com
+
+bpf: Reject memory for kfunc projection type args
+
+struct __sk_buff and struct xdp_md are projection types of struct sk_buff
+and struct xdp_buff. A kfunc that takes a projection type casts the
+argument to the underlying type. When the projection type is the ctx type
+of the prog, the verifier accepts only the ctx. In other progs,
+process_arg_ptr_to_btf_id() accepts a pointer to the underlying type.
+
+But this function identifies the underlying type only by its name. A struct
+of the same name in prog BTF also matches. Its objects are memory of the
+prog. This test also ignores the offset of the register. Thus the kfunc
+uses memory of the prog, or the middle of an skb, as an skb.
+
+Accept the underlying type only from kernel BTF, and only at offset 0. A
+prog that passes an skb of the kernel sees no change.
+
+struct xdp_md has only scalar members. Thus in a prog with another ctx
+type, resolve_func_arg_type() changes ARG_PTR_TO_BTF_ID to memory, and the
+verifier accepts memory of the prog. Keep ARG_PTR_TO_BTF_ID for projection
+types. The first Fixes tag is for this change. That commit merged the
+conntrack kfunc sets of two prog types with different ctx types. Thus
+bpf_xdp_ct_{alloc,lookup}() can use memory of the prog as an xdp_buff.
+
+Fixes: a4703e318432 ("bpf: Switch to new kfunc flags infrastructure")
+Fixes: ec209ad86324 ("bpf: verifier: Relax caller requirements for kfunc projection type args")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-9-alexei.starovoitov@gmail.com
+
+selftests/bpf: Test the length and the address of an arena mmap()
+
+libbpf maps all max_entries pages of an arena and never maps it at
+address 0. No test maps an arena differently. Thus the checks from
+"bpf: Refuse an arena mmap() longer than max_entries pages" and
+"bpf: Refuse to map an arena at address 0" have no test. Test that a longer
+mmap() fails with E2BIG, and that an mmap() at address 0 fails with EINVAL.
+
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-8-alexei.starovoitov@gmail.com
+
+bpf: Remove the WARN from arena_get_unmapped_area()
+
+The user range of an arena must not cross a 4 GiB boundary. Thus
+arena_get_unmapped_area() asks the mm for 2 * len bytes and rounds the
+result up if necessary. If user_vm_start is not 0, addr must be equal to
+it. A WARN_ON_ONCE() assumes that the mm returns addr. But addr is only a
+hint without MAP_FIXED, and the mm can return a different range that
+crosses a boundary. This is not a kernel bug.
+
+Remove the WARN_ON_ONCE() and its -EFAULT. arena_map_mmap() already
+compares vm_start with user_vm_start under arena->lock. If the rounded
+result is user_vm_start, mmap() succeeds. If not, it returns -EBUSY.
+
+Fixes: 317460317a02 ("bpf: Introduce bpf_arena.")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-7-alexei.starovoitov@gmail.com
+
+bpf: Refuse an arena mmap() longer than max_entries pages
+
+arena_map_alloc() puts max_entries free pages in the range tree of an
+arena. But the arena kfuncs check their arguments against user_vm_start and
+user_vm_end. Without map_extra, arena_map_mmap() takes both from the first
+vma. This vma can be up to 4 GiB long. Then arena_free_pages() also marks
+pages as free that were never in the range tree. Thus max_entries does not
+limit the memory of the arena, but these pages are inside kern_vm.
+
+Refuse an mmap() longer than max_entries pages with -E2BIG. With map_extra
+this limit exists already. libbpf always maps max_entries pages. Replace
+both SZ_4G checks with this limit, because it is at most 4 GiB.
+
+Fixes: 317460317a02 ("bpf: Introduce bpf_arena.")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-6-alexei.starovoitov@gmail.com
+
+bpf: Don't let bpf_arena_free_pages() see a half-set user range
+
+If map_extra is 0, the first arena_map_mmap() sets user_vm_start and
+user_vm_end. It holds arena->lock, but bpf_arena_free_pages() reads both
+fields without this mutex. The kfunc relies on the verifier, which rejects
+a prog if user_vm_start of its arena is 0. But this check covers only the
+maps in used_maps. The kfunc accepts any trusted pointer to struct bpf_map.
+
+Thus the kfunc can run during arena_map_mmap() and read user_vm_start as 0
+and user_vm_end as vma->vm_end. Then min() does not limit page_cnt to the
+arena. arena_free_range() unmaps and frees pages of other vmalloc areas.
+
+Read user_vm_start one time and return if it is 0. This value means that no
+range is set, because arena_get_unmapped_area() rejects address 0. If only
+user_vm_end is still 0, uaddr_end is 0 and the kfunc returns, as today.
+
+Fixes: 317460317a02 ("bpf: Introduce bpf_arena.")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-5-alexei.starovoitov@gmail.com
+
+bpf: Refuse to map an arena at address 0
+
+The first mmap() of an arena sets user_vm_start and user_vm_end. Each
+subsequent mmap() must use the same range. The value 0 in user_vm_start
+means that the range is not set, but a mapping can start at address 0. Then
+arena_map_mmap() does not check vm_start and sets user_vm_start again. The
+range tree counts pages from user_vm_start. With a new user_vm_start it
+reports allocated pages as free, and apply_range_set_cb() fails with
+-EBUSY.
+
+An arena at address 0 is not useful, because the verifier rejects all progs
+that refer to it. Return -EINVAL from arena_get_unmapped_area(). It runs
+before mmap() removes the old mappings in the range.
+
+Fixes: 317460317a02 ("bpf: Introduce bpf_arena.")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-4-alexei.starovoitov@gmail.com
+
+bpf: Clamp the trace length before the skip test in stackid_init()
+
+stackid_init() gives a bucket of the stack map
+min(trace_nr - skip, max_depth - skip) trace entries. Here max_depth is the
+size of a bucket plus skip, but at most perf_event_max_stack. Context
+markers can make trace_nr larger than that, so the skip test can pass when
+max_depth < skip. Then 'max_depth - skip' wraps, and the kernel can write
+after the bucket.
+
+Clamp trace_nr to max_depth before the skip test, as __bpf_get_stack_pe()
+does. The result changes only when skip >= max_depth. Then it is -EFAULT.
+Until now skip == max_depth could give the id of an empty trace.
+
+get_perf_callchain() releases the trace, so an NMI can change trace->nr.
+Use READ_ONCE() in bpf_get_stackid(), so the compiler reads it one time.
+
+Fixes: 23f852daa4ba ("bpf: Fix stackmap overflow check in __bpf_get_stackid()")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-3-alexei.starovoitov@gmail.com
+
+bpf: Clamp the trace length in __bpf_get_stack() again
+
+get_perf_callchain() and get_callchain_entry_for_task() store a trace in a
+per-CPU entry, one per context. They release the entry before they return
+it. Thus a second user in the same context can write to the entry while the
+first user reads it. preempt_disable() stops only other tasks.
+
+__bpf_get_stack() requests at most max_depth frames. This is skip plus the
+frames that fit in the buffer, but not more than perf_event_max_stack.
+Since the commit below, it copies 'trace->nr - skip' frames with no limit.
+But a second user can store a longer trace. The unwinders of PowerPC add
+context markers that max_depth does not limit. In both cases the copy
+writes after the end of the buffer.
+
+Read trace->nr one time. Clamp the value to max_depth before the skip test,
+as __bpf_get_stack_pe() does. Thus when max_depth is less than skip, the
+helper returns -EFAULT, and 'trace_nr - skip' does not underflow. The
+copied frames can still be those of the second user.
+
+Fixes: e17d62fedd10 ("bpf: Refactor stack map trace depth calculation into helper function")
+Signed-off-by: Josef Bacik <josef@toxicpanda.com>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261101190535.1454146-2-alexei.starovoitov@gmail.com
+
+ASoC: google: Remove redundant error message
+
+Remove the redundant error message when devm_snd_soc_register_component()
+fails. The errors handled here are already reported deeper in the
+call chain, so the additional dev_err() call is unnecessary.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261029080143.12304-4-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: google: Propagate platform_get_irq() errors
+
+platform_get_irq() may return errors other than -ENXIO, including
+-EPROBE_DEFER. Return the original error code instead of replacing
+it with -ENXIO.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261029080143.12304-3-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: google: Fix frame size calculation in pointer callback
+
+runtime->frame_bits is the number of bits in a frame, so converting it
+to bytes requires dividing by 8, not multiplying.
+
+Fixes: 702648721db5 ("ASoC: Add Google Chameleon v3 i2s driver")
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261029080143.12304-2-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+spi: pic32-sqi: fail transfer when the BD ring is exhausted
+
+pic32_sqi_one_transfer() silently stopped programming buffer descriptors
+when ring_desc_get() returned NULL and still returned success. The caller
+then marked the last programmed descriptor as the end of the list and
+started the DMA engine, so the hardware transferred only a prefix of the
+requested data while the message completed with status 0.
+
+The ring holds PESQI_BD_COUNT (256) descriptors of at most
+PESQI_BD_BUF_LEN_MAX (256) bytes each, so messages larger than 64 KiB (or
+with enough SG entries) can exhaust it. Since the driver sets no
+max_message_size/max_transfer_size, the SPI core does not prevent this.
+
+Return -ENOMEM instead, and set msg->status so the failure reaches the
+caller rather than being silently truncated.
+
+Fixes: 3270ac230f66 ("spi: pic32-sqi: add SPI driver for PIC32 SQI controller.")
+Signed-off-by: Hongjian Dai <daihongjian@kylinsec.com.cn>
+Link: https://patch.msgid.link/F5276982A630220B+20261017075545.95854-1-daihongjian@kylinsec.com.cn
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: ES8389: Fix the issue of hpf_freq keep increasing
+
+The problem is that on repeated stream runs the value of hpf_freq will keep on
+getting updated and drift away from the original setting.
+Until hpf_freq increases to a value higher than 1020, find_best_hpf_freq will return false.
+
+Signed-off-by: Zhang Yi <zhangyi@everest-semi.com>
+Link: https://patch.msgid.link/20261030021312.2027-1-zhangyi@everest-semi.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: hisilicon: Disable clocks in reverse order
+
+Disable clocks in reverse order in hi6210_i2s_shutdown(), matching
+the clock cleanup order in hi6210_i2s_startup().
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261029080109.12240-3-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: hisilicon: Remove redundant bit clearing
+
+The S2_DOUT_RIGHT_SEL and S2_DOUT_TEST_SEL bits are cleared before
+being set again immediately afterward.
+
+Remove the redundant bit-clearing operations.
+
+Signed-off-by: bui duc phuc <phucduc.bui@gmail.com>
+Link: https://patch.msgid.link/20261029080109.12240-2-phucduc.bui@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+spi: fix zero-length scatterlist entries for vmalloc buffers
+
+spi_map_buf_attrs() sizes the sg table with
+
+	DIV_ROUND_UP(len + offset_in_page(buf), desc_len)
+
+but fills the entries with
+
+	min(desc_len, min(len, PAGE_SIZE - offset_in_page(buf)))
+
+Those two expressions only agree when a page boundary coincides with a
+chunk boundary.  On 64K pages with a controller whose max_seg_size is
+smaller than PAGE_SIZE, a buffer that is not page aligned produces a
+table that is one or more entries too large, and the trailing entries are
+filled with length 0.
+
+dma_map_sgtable() maps every entry up to sgt->orig_nents, so such an
+entry reaches dma_direct_map_sg() -> dma_direct_map_page(size = 0).
+dma_capable() computes end = addr + size - 1, i.e. addr - 1 for a zero
+sized mapping, which is false for any buffer above the device DMA mask,
+and swiotlb_map() then calls swiotlb_tbl_map_single(size = 0) ->
+swiotlb_do_find_slots(), where
+
+	BUG_ON(!nslots);
+
+fires because nr_slots(0) is 0.  On 4K pages desc_len always equals
+PAGE_SIZE and the page boundary absorbs the offset, which is why this has
+only been observed after switching to 64K pages.
+
+Fix the entry count to match the way the loop consumes the buffer.
+
+Signed-off-by: Chunfa Zhang <zcf1810@163.com>
+Link: https://patch.msgid.link/179334613930.227576.16591083055909656623@163.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+selftests/bpf: Test bpf_throw() in a prog with a private stack
+
+'Private stack, exception in main prog' and 'Private stack, exception in
+subprog' are fentry progs. The test loader does not attach them, and
+BPF_PROG_TEST_RUN of a fentry prog does not call the prog. They are
+loaded, but they never run.
+
+Add three raw_tp progs. BPF_PROG_TEST_RUN runs them, and the default
+exception callback returns the cookie of bpf_throw():
+ - the main prog has a private stack and throws
+ - the main prog has a private stack, its subprog throws
+ - the main prog has no private stack, its subprog has one and throws
+
+Without the fix of the x86-64 JIT the first two crash the kernel. The
+third one passes with and without it: it makes sure that only the frame
+of the main prog is taken into account.
+
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261031050558.2410721-3-alexei.starovoitov@gmail.com
+
+bpf, x86: Fix bpf_throw() in a prog with a private stack
+
+When the main prog has a private stack and the prog calls bpf_throw(), it
+returns to the kernel with wrong values in r12, rbx, r13, r14 and r15. The
+kernel crashes soon after that, for example:
+
+  BUG: kernel NULL pointer dereference, address: 0000000000000010
+  RIP: 0010:__bpf_prog_test_run_raw_tp+0x125/0x380
+
+The main prog of a prog that can throw saves these five registers at its
+entry. bpf_throw() walks the stack to the frame of the main prog and
+gives the stack pointer of that frame to the exception callback, which
+pops the registers from there. In a function with a private stack r9 is
+the frame pointer, and the JIT emits 'push r9' in front of every call
+and 'pop r9' after it. So the stack pointer that bpf_throw() finds is
+8 bytes too low:
+
+  r12
+  rbx
+  r13
+  r14
+  r15  <- the callback has to pop from here
+  r9   <- rsp of the main prog at the call
+
+r15 gets the address of the private stack and every other register gets
+the value of its neighbour.
+
+This happens in tracepoint, raw_tp, perf_event and tracing progs, except
+iterators, and in struct_ops progs that ask for a private stack, when
+the main prog has more than 48 bytes of stack. The throw can be in the
+main prog or in a subprog.
+
+aux->stack_arg_sp_adjust already moves the stack pointer from the
+outgoing stack arguments up to the saved registers. Add the 8 bytes of
+r9 to it when the main prog has a private stack.
+
+A constant is enough. Calls of helpers, kfuncs and subprogs and callx
+all have the push. A prog with tail calls has no private stack, and a
+callback cannot throw. Only the frame of the main prog matters: the
+frames of subprogs are dropped, with or without a private stack. On
+x86-64 a function with stack arguments has no private stack, hence only
+one of the two parts is not zero.
+
+The JITed code does not change.
+
+Fixes: 7d1cd70d4b16 ("bpf, x86: Support private stack in jit")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261031050558.2410721-2-alexei.starovoitov@gmail.com
+
+selftests/bpf: Test the valid bytes of a packet pointer in a counted loop
+
+Each test adds r4 to a packet pointer. r4 is 0, 8 .. 48, but its umax is
+50.
+
+  test                                      umax gets smaller    result
+  ----------------------------------------  -------------------  ------
+  widen_pkt_pointer_step_lowers_umax        at the loop entry    reject
+  widen_pkt_pointer_step_lowers_umax_down   the same, r6 += -8   reject
+  widen_pkt_pointer_negative_offset         no, only smax        reject
+  clamp_pkt_pointer_step_lowers_umax        at the back edge     reject
+  union_pkt_pointer_var_off_lowers_umax     r5 is r6 + 8 or r6   reject
+  widen_pkt_pointer_keeps_valid_bytes       at the loop entry    loads
+
+The first five progs load without the fix. The last prog reads only bytes
+that the compare with pkt_end covers.
+
+widen_pkt_pointer_beyond_pkt_end makes sure that the mark "beyond pkt_end"
+is not in the state at the head of the loop.
+
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261030210950.1904640-3-alexei.starovoitov@gmail.com
+
+bpf: Keep the valid bytes of a packet pointer in scalar evolution
+
+check_packet_access() accepts an access when umax + off + size <= range.
+Thus 'range - umax' bytes from a packet pointer are in the packet, and
+nothing can make umax smaller without a change of the range. For this
+reason commit b88822d2584f ("bpf: Fix packet range of pointers sharing an
+id") removed reg_bounds_sync() from the arithmetic on packet pointers.
+
+At the head of a counted loop scalar evolution gives new bounds to a packet
+pointer, in bpf_set_reg_range() and in bpf_reg_union(). The two functions
+call reg_bounds_sync(). Then the step or var_off makes umax smaller.
+
+     r4 &= 0x38
+     if r4 > 50 goto 2f         ; r4 is 0, 8 .. 48, but umax is 50
+     r6 = pkt
+     r6 += r4
+     r5 = r6
+     r5 += 8
+     if r5 > pkt_end goto 2f    ; 8 bytes from r6 are in the packet
+  1: r0 = *(u16 *)(r6 + 0)
+     r6 += 8
+     r9 += 1
+     if r9 < 2 goto 1b
+
+  r6                       umax  range  valid bytes
+  -----------------------  ----  -----  ------------
+  in front of the loop       50     58  8
+  in all iterations          58     58  0
+  after the step of 8        56     58  2, incorrect
+
+In the second iteration r6 can be pkt_end. The verifier accepts the prog,
+and the prog reads 2 bytes after the packet. A kernel without scalar
+evolution rejects it.
+
+Make the range smaller by the same number as the largest offset.
+
+The largest offset is smax, not umax. With 'r6 += -8' in the loop the
+offset can be negative. Then umax is U64_MAX before and after
+reg_bounds_sync(). The verifier rejects an access through such r6. It
+accepts an access through 'r5 = r6; r5 += 8', and r5 has the range of r6.
+
+All registers of a union have the same range, and bpf_reg_union() makes
+sure of that for each register. Thus change the range one time, after the
+last register. The range goes with the largest offset of all registers.
+
+The range can also be a mark: the pointer is at pkt_end or beyond pkt_end.
+The mark is for the pointer at the entry of the loop, not for all
+iterations. Remove it when the pointer is widened. The arithmetic in the
+loop removes the mark too. Thus the state that returns to the head was not
+pruned, and the verifier made one more pass with the two branches of each
+compare. Now the first pass examines the two branches. The verdict can
+change only when no state returned to the head: the mark sent each path out
+of the loop, and the other insns of the loop were dead code.
+
+Fixes: 6ccf49f79327 ("bpf: Use SCEV to widen bounded loops")
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Link: https://patch.msgid.link/20261030210950.1904640-2-alexei.starovoitov@gmail.com
+Closes: https://lore.kernel.org/bpf/sashiko-outbox-187068@kernel.org/
+
+ASoC: es9356: propagate HID button read errors
+
+es9356_sdca_button_detect() returns zero when a regmap read
+fails, so the interrupt handler cannot distinguish the
+error from a valid no-button result.
+
+Return the original error and keep the button result signed
+so the existing negative-result check also handles decoding
+errors. Leave the ownership handoff unchanged.
+
+Fixes: 5d9cb740cd38 ("ASoC: es9356-sdca: Add ES9356 SDCA driver")
+Signed-off-by: Avi Weiss <thnkslprpt@gmail.com>
+Link: https://patch.msgid.link/20261030065441.2020789-2-thnkslprpt@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: mmp-sspa: Fix runtime PM refcount leak in mmp_sspa_open()
+
+mmp_sspa_open() calls pm_runtime_get_sync() to power up the device,
+but when the port is found to be in use it returns -EBUSY without the
+matching pm_runtime_put_sync().
+
+The ASoC core only invokes the component close() callback (which would
+drop the reference) for streams whose open() succeeded, so every
+rejected open leaves the runtime PM usage counter incremented and the
+device can never runtime suspend afterwards.
+
+Drop the reference on the error path, and also check the return value
+of pm_runtime_get_sync() as the ASoC core itself does.
+
+Fixes: 7d98cc648253 ("ASoC: mmp-sspa: Add support for the runtime power management")
+Signed-off-by: laixiangwu <laixiangwu@cmss.chinamobile.com>
+Link: https://patch.msgid.link/20261030083810.1597-1-laixiangwu@cmss.chinamobile.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: cs35l36: Handle zero sysclk frequency
+
+simple_util_shutdown() calls snd_soc_dai_set_sysclk() with a zero
+frequency when mclk-fs is configured, the clock is not fixed and the
+last active stream on the DAI is closed.
+
+cs35l36_dai_set_sysclk() passes this frequency to DIV_ROUND_UP() when
+calculating the FS monitor windows, resulting in division by zero.
+
+Return success without updating the FS monitor windows when the
+frequency is zero, as there is no running clock to monitor.
+
+Found by Linux Verification Center (linuxtesting.org) with SVACE
+static analysis tool.
+
+Fixes: 6ba9dd6c893b ("ASoC: cs35l36: Add support for Cirrus CS35L36 Amplifier")
+Cc: stable@vger.kernel.org
+Signed-off-by: Alex Kazinsky <a.kazinsky@ideco.ru>
+Link: https://patch.msgid.link/20261030142637.415971-1-a.kazinsky@ideco.ru
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: meson: card: unregister the card before freeing its links
+
+The card is registered with devm, so it is only unregistered after
+meson_card_remove() has freed its links.
+
+Register the card without devm and unregister it in remove(), before
+freeing the links.
+
+Fixes: 7864a79f37b5 ("ASoC: meson: add axg sound card support")
+Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+Link: https://patch.msgid.link/20261030-meson-card-register-fixup-v1-2-6474985e94f6@baylibre.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: meson: card: leave the device drvdata to the ASoC card
+
+snd_soc_register_card() sets the device drvdata to the card, so
+meson_card_remove() gets the card, not the meson_card it expects. The
+card is not the first member of meson_card, so the links are read from
+the wrong place and remove() crashes on unbind or rmmod.
+
+Get priv from the card and drop the platform_set_drvdata() call that
+the card registration overrides.
+
+Fixes: aa9c3b7273a5 ("ASoC: meson: axg: extract sound card utils")
+Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+Link: https://patch.msgid.link/20261030-meson-card-register-fixup-v1-1-6474985e94f6@baylibre.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+spi: rtk-nor: Limit exec_op writes to one byte per operation
+
+rtk_spi_do_write_and_cmds() issues a single writeb() to the data window,
+so only the first byte of an addressed write reaches the flash, yet
+exec_op reports success for the whole buffer. spi-nor hits this when
+writing without a dirmap descriptor, e.g. for OTP security registers.
+
+Such ops cannot be rejected in supports_op, since spi-nor probes page
+program support with an addressed two byte write. Clamp them to one byte
+in adjust_op_size instead, so spi-nor loops over the buffer.
+
+Fixes: aca8cbecdd2e ("spi: spi-mem: Add Realtek SPI NOR flash controller driver")
+Reported-by: Sashiko <sashiko-bot@kernel.org>
+Closes: https://lore.kernel.org/all/20260930071125.529791F000FF@smtp.kernel.org/
+Signed-off-by: David Carlier <devnexen@gmail.com>
+Link: https://patch.msgid.link/20261030145909.285144-1-devnexen@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+spi: topcliff-pch: clamp DMA bpw_len by bytes not words
+
+pch_spi_handle_dma() computes data->bpw_len as a word count
+(cur_trans->len / (bpw / 8)) and then clamps it to PCH_BUF_SIZE.
+The DMA coherent buffers tx_buf_virt/rx_buf_virt are allocated by
+pch_alloc_dma_buf() with dma_alloc_coherent(..., PCH_BUF_SIZE, ...),
+i.e. PCH_BUF_SIZE bytes.
+
+With bits_per_word = 16 the copy loops handle bpw_len u16 elements,
+so up to PCH_BUF_SIZE * 2 bytes are written into the PCH_BUF_SIZE
+byte tx_buf_virt and read back from rx_buf_virt, overflowing the
+coherent allocations by up to PCH_BUF_SIZE bytes.
+
+Clamp bpw_len to PCH_BUF_SIZE / (bpw / 8) words and subtract the
+corresponding byte count from cur_trans->len so the remaining
+transfer length stays consistent.
+
+Reproduced with a user-space replica of the length arithmetic: with
+bits_per_word = 16 and len = 8192, bpw_len = 4096 words pass the
+existing clamp and the copy loop addresses 8192 bytes of the
+4096-byte buffer; with the clamp it addresses exactly 4096. No EG20T
+platform hardware was available.
+
+Reviewed-by: Liu Chao <liuc63@xiaopeng.com>
+Fixes: 7d05b3e868ee0f ("spi-topcliff-pch: Fix issue for transmitting over 4KByte")
+Cc: stable@vger.kernel.org # 3.4+
+Signed-off-by: Weibin Liu <liuwb@xiaopeng.com>
+Link: https://patch.msgid.link/20261014-spi-pch-bpw-clamp-v1-1-3e04b3ac5106@xiaopeng.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: es9039q2m: Document the FIR coefficient payload format
+
+The programmable FIR controls are TLV byte controls whose payload is the
+raw coefficient data, with no type/length header. Nothing in the driver
+says so, and the in-tree precedents differ - wm_adsp takes raw data, SOF
+expects a header of its own - so user space is left to guess.
+
+The driver cannot catch a wrong guess either.
+snd_soc_bytes_tlv_callback() clamps the byte count to .max before
+calling .put, and .max is exactly the size es9039_fir_put() checks for,
+so an over-long write with a header in front is cut to a valid length
+and loads the header as the first taps.
+
+Document the format at the control definition. No functional change.
+
+Link: https://lore.kernel.org/all/CA+gvwbqrav5C9e=9Jx1i31nrEZGDko73tAAhGzzexeRa1f72LQ@mail.gmail.com/
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Karl Asseily <karl@asseily.com>
+Link: https://patch.msgid.link/20261024161635.12956-1-karl@asseily.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: lpass-rx-macro: fix PM ref leak in swclk_gate_enable
+
+swclk_gate_enable() calls pm_runtime_resume_and_get() (incrementing the PM
+usage counter and, via of_pm_clk_add_clks, enabling mclk) before
+rx_macro_mclk_enable(). On rx_macro_mclk_enable() failure it called
+clk_disable_unprepare(rx->mclk) and returned, leaking the PM usage counter
+and potentially unbalancing the clock that the PM clock domain also
+manages. The sibling tx-macro/va-macro drivers call
+pm_runtime_put_autosuspend() here; do the same.
+
+Fixes: e38cbb75248a ("ASoC: codecs: lpass-rx-macro: Propagate regcache_sync() errors")
+Signed-off-by: Tang Bin <tangbin@cmss.chinamobile.com>
+Reviewed-by: Prasad Kumpatla <prasad.kumpatla@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261028114501.2192-1-tangbin@cmss.chinamobile.com
+Signed-off-by: Mark Brown <broonie@kernel.org>

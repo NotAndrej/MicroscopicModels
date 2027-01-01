@@ -1,0 +1,4257 @@
+docs: doc-guide: add command to output
+
+Add the command './scripts/kernel-doc' to the code block to make it
+self-explanatory how to reproduce.
+
+Signed-off-by: Manuel Ebner <manuelebnerli@mailbox.org>
+Signed-off-by: Jonathan Corbet <corbet@lwn.net>
+Message-ID: <20261116072319.1094457-2-manuelebnerli@mailbox.org>
+
+drm/vkms: replace uniform sRGB LUT and its inverse with optimal ones
+
+This uses the script added in "drm/vkms: add script to create optimized
+LUTs for color curves" to produce optimized LUTs for sRGB and its
+inverse.
+
+The LUTs are non-uniform and have more taps where it matters (areas with
+high slope), decreasing the error they produce.
+vkms_color_srgb_inv_srgb() error tolerance dropped from 122/65535 to
+11/65535.
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-13-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: add script to create optimized LUTs for color curves
+
+Add a Python script to generate u16 LUTs for VKMS color transfer
+functions while minimizing interpolation and quantization errors.
+
+The script compares different LUT generation strategies and uses greedy
+subdivision to generate optimized LUTs for the supported transfer
+functions.
+
+It also outputs the generated LUTs in a format ready to be added to
+vkms_luts.c.
+
+v2:
+- Address feedback from Sashiko bot: conditionally plot, to avoid issues
+  on headless systems.
+https://sashiko.dev/#/patchset/20260804203351.148521-1-leandro.ribeiro@collabora.com?part=10
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-12-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: test sRGB and inverse sRGB LUTs using more samples
+
+We're currently using srgb_eotf.lut_length samples in
+vkms_color_srgb_inv_srgb(). This does not exercise any points that are
+not in the forward sRGB LUT, although it exercises points that are not
+in its inverse.
+
+Let's test with more samples, to also exercise points that are not in
+the forward sRGB LUT.
+
+We chose 4096 samples. LUT inputs are u16, so we could have up to 65536
+samples. LUT sizes are usually not higher than 512, so with 4096 we have
+at least 8 samples between each LUT point.
+
+We can see a minor error bump with this change. In the next commits we
+replace such LUTs with non-uniform optimal ones to reduce the error.
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-11-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: add support to non-uniform LUT for internal color curves
+
+This extends VKMS internal LUT implementation, allowing it to represent
+non-uniform LUTs.
+
+Such LUTs have the X axis. LUTs that come from userspace (gamma LUT) are
+always uniform, so they don't have a X axis.
+
+Note: vkms_color_srgb_inv_srgb() error tolerance reduced from 1/255 to
+119/65535 ~= 0.46/255. Before this patch, the test compared the results
+after quantizing them to 8-bit precision, while the updated test
+compares directly in 16-bit. The LUT precision does not change with this
+patch.
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-10-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: rename get_lut_index() to get_uniform_lut_index()
+
+In the next commits we'll add non-uniform LUTs, and this function will
+be used exclusively by uniform LUTs. So rename it to make this clearer.
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-9-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: rename struct vkms_color_lut::base to y
+
+No behavior change. In the following commits we'll add x, so y better
+matches that.
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-8-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: improve the way in which we access LUT member
+
+apply_lut_to_channel_value() indexes a struct drm_color_lut array, and
+then cast to (__u16 *) and index with the channel (r -> index 0, g ->
+index 1, b -> index 2). This is a bit fragile and prone to issues.
+
+Instead, add a more robust helper lut_channel_value() such that, given a
+struct drm_color_lut and a color channel, it retrives the value.
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-7-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: remove linear_eotf
+
+This is being used only for testing purposes. We can have a similar test
+using test_linear_lut, so let's drop it.
+
+test_linear_lut has fewer taps than linear_eotf (16 versus 256), but
+that is enough here because the test only evaluates values corresponding
+to LUT entries, so interpolation between LUT entries is not being
+exercised.
+
+In the next commits we change the tests to exercise
+apply_lut_to_channel_value() in a more relevant way.
+
+v2:
+- Address feedback from Sashiko bot: in the previous version, I forgot
+  to update the multiplier.
+https://sashiko.dev/#/patchset/20260804203351.148521-1-leandro.ribeiro@collabora.com?part=4
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-6-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: remove TEST_LUT_SIZE
+
+This can be replaced by ARRAY_SIZE(), so drop it.
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-5-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: allow color curve LUTs to have different sizes
+
+Instead of keeping a hardcoded size that all LUTs representing color
+curves must use, use ARRAY_SIZE() instead.
+
+Besides making the code clearer, this allows us to create optimal LUTs
+for each color curve, and each of them can naturally have a different
+size. In the next commits we introduce these optimal LUTs.
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-4-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+drm/vkms: properly compute gamma LUT size in vkms_atomic_check()
+
+Gamma LUT size is being computed wrongly, dividing blob size by
+sizeof(struct drm_color_lut *). But the blob is an array of struct
+drm_color_lut.
+
+Replace sizeof(struct drm_color_lut *) with sizeof(struct
+drm_color_lut), properly validating the userspace gamma LUT size.
+
+Issue caught by Sashiko bot:
+https://sashiko.dev/#/patchset/20260804203351.148521-1-leandro.ribeiro@collabora.com?part=1
+
+Reported-by: Sashiko <sashiko-bot@kernel.org>
+Link: https://sashiko.dev/#/patchset/20260804203351.148521-1-leandro.ribeiro@collabora.com?part=1
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Fixes: db1f254f2cfa ("drm/vkms: Add support to 1D gamma LUT")
+Reviewed-by: Oarora Etimis <oaroraetimis@gmail.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-3-leandro.ribeiro@collabora.com
+[rewored commit, add fixes]
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+ncsi: Initialize vid in set_one_vid() to handle concurrent VLAN removal
+
+set_one_vid() checks list_empty(&ndp->vlan_vids) before acquiring
+nc->lock and rcu_read_lock(). If ncsi_vlan_rx_kill_vid() removes the
+last VLAN entry in that window, list_for_each_entry_rcu() executes
+zero iterations and leaves vid uninitialized on the stack. The
+subsequent 'if (!vid)' check can then proceed and program stack
+garbage into ncf->vids[index] and an NCSI_PKT_CMD_SVF command packet.
+
+Initialize vid to 0 so that an empty RCU list cleanly hits 'if (!vid)'
+and returns -1.
+
+Found via Clang -Wconditional-uninitialized on an x86_64 allyesconfig
+build. Verified by building net/ncsi/ncsi-manage.o with LLVM=1 W=1
+(-Werror) and -Wconditional-uninitialized; not runtime-tested on NCSI
+hardware.
+
+Fixes: 062b3e1b6d4f ("net/ncsi: Refactor MAC, VLAN filters")
+Signed-off-by: Ian Rogers <irogers@google.com>
+Reviewed-by: Daniel Machon <daniel.machon@microchip.com>
+Link: https://patch.msgid.link/20261119171009.1534335-1-irogers@google.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+drm/vkms: rename VKMS_LUT_SIZE to VKMS_GAMMA_LUT_SIZE
+
+This is the size of the CRTC gamma LUT size. So let's specify this
+in the name.
+
+Reviewed-by: Robert Mader <robert.mader@collabora.com>
+Tested-by: Robert Mader <robert.mader@collabora.com>
+Signed-off-by: Leandro Ribeiro <leandro.ribeiro@collabora.com>
+Reviewed-by: Louis Chauvet <louis.chauvet@bootlin.com>
+Link: https://patch.msgid.link/20261106201813.129911-2-leandro.ribeiro@collabora.com
+Signed-off-by: Louis Chauvet <louis.chauvet@bootlin.com>
+
+docs: translations: pt_BR: add researcher guidelines
+
+Translate the kernel researcher guidelines into Brazilian Portuguese and
+link the page from the pt_BR process index.
+
+Signed-off-by: Gabriel Ribeiro <ic.gabrielribeiro@gmail.com>
+Reviewed-by: Daniel Pereira <danielmaraboo@gmail.com>
+Signed-off-by: Jonathan Corbet <corbet@lwn.net>
+Message-ID: <20261115140631.70601-1-ic.gabrielribeiro@gmail.com>
+
+docs: kernel-parameters: correct a typo
+
+Mark a kernel parameter as EARLY instead of ENABLE.
+
+I saw this "ENABLE" and didn't make any sense of it, unless
+it's just a typo for "EARLY".
+
+Fixes: 600716592a3a ("doc: Add EARLY flag to early-parsed kernel boot parameters")
+Signed-off-by: Randy Dunlap <rdunlap@infradead.org>
+Signed-off-by: Jonathan Corbet <corbet@lwn.net>
+Message-ID: <20261119014957.213349-1-rdunlap@infradead.org>
+
+drm/v3d: Fix double free of query arrays on parse failure
+
+On a parse error the timestamp and performance parsers free the query
+array, and the job release path then frees it again: query_info->count
+had not been set yet, so no syncobj was put twice, but the stale array
+was handed to kvfree() a second time.
+
+Make the job the only owner: the parsers just fill the array and record
+how far they got. count is set before the parse loop, the arrays are
+zero allocated, and the free helpers stop at the first entry that was
+never set up, which keeps put-count equal to find-count. That also
+removes the inline kvfree() of kperfmon_ids and the count arguments of
+the free helpers.
+
+Tested on Raspberry Pi 5 (v3d).
+
+Cc: stable@vger.kernel.org # v6.8+
+Fixes: 9ba0ff3e083f ("drm/v3d: Create a CPU job extension for the timestamp query job")
+Fixes: bae7cb5d6800 ("drm/v3d: Create a CPU job extension for the reset performance query job")
+Signed-off-by: Xiaolei Wang <wangxiaolei01@kaihong.com>
+Link: https://patch.msgid.link/20261124113723.3055530-1-wangxiaolei01@kaihong.com
+Reviewed-by: Maíra Canal <mcanal@igalia.com>
+Signed-off-by: Maíra Canal <mcanal@igalia.com>
+
+docs: pt_BR: process: debugging: point references to translated driver guide
+
+Now that the driver development debugging guide has a pt_BR
+translation, update the references in the pt_BR debugging index and
+in the userspace debugging guide so they point to the translated
+document instead of the English original.
+
+Signed-off-by: Igor Giamoniano <igorgphotoarte@gmail.com>
+Reviewed-by: Daniel Pereira <danielmaraboo@gmail.com>
+Signed-off-by: Jonathan Corbet <corbet@lwn.net>
+Message-ID: <20261118210623.111428-3-igorgphotoarte@gmail.com>
+
+docs: pt_BR: process: translate driver development debugging guide
+
+Translate the driver development debugging guide
+(Documentation/process/debugging/driver_development_debugging_guide.rst)
+into Brazilian Portuguese and add it to the pt_BR debugging index,
+removing it from the Todolist.
+
+References to documents that already have a pt_BR translation point to
+the translated versions; the remaining ones still point to the English
+originals.
+
+Signed-off-by: Igor Giamoniano <igorgphotoarte@gmail.com>
+Reviewed-by: Daniel Pereira <danielmaraboo@gmail.com>
+Signed-off-by: Jonathan Corbet <corbet@lwn.net>
+Message-ID: <20261118210623.111428-2-igorgphotoarte@gmail.com>
+
+clk: eswin: Use REFDIV and the post-dividers in the EIC7700 PLL rate
+
+clk_pll_recalc_rate() ignores REFDIV and the FOUT1 post-dividers, so
+it reports the wrong rate if firmware set them. Use the full formula
+from the TRM.
+
+Link: https://github.com/eswincomputing/EIC7700X-SoC-Technical-Reference-Manual/releases/download/v1.0.0-20250103/EIC7700X_SoC_Technical_Reference_Manual_Part1.pdf
+Signed-off-by: Han Gao <gaohan@iscas.ac.cn>
+Acked-by: Xuyang Dong <dongxuyang@eswincomputing.com>
+Link: https://patch.msgid.link/20261125-eic7700-cpu-pll-postdiv-v1-2-b1ccd6339a20@iscas.ac.cn
+Signed-off-by: Brian Masney <masneyb@kernel.org>
+
+clk: eswin: Fix the EIC7700 PLL post-divider
+
+Both PLL clocks are FOUT1 of their PLL. Per the TRM:
+
+  FOUT1 = FREF * (FBDIV + FRAC / 2^24) /
+          (4 * REFDIV * (POSTDIV1_A + 1) * (POSTDIV1_B + 1))
+
+The driver leaves the post-dividers out of its rate math, but
+clk_pll_set_rate() sets POSTDIV1_A (bits 10:8) to 1, which halves the
+output. It also writes bits 18:16 as "POSTDIV2", which is really
+POSTDIV2_A for FOUT2.
+
+On the HiFive Premier P550 the CPU ran at 699 MHz when CPUFreq set
+1.4 GHz.
+
+Clear POSTDIV1_A and POSTDIV1_B (bits 14:12) instead, and leave FOUT2
+alone.
+
+Fixes: cd44f127c1d4 ("clk: eswin: Add eic7700 clock driver")
+Reported-by: Jingkun Zheng <zhengjingkun@iscas.ac.cn>
+Link: https://github.com/eswincomputing/EIC7700X-SoC-Technical-Reference-Manual/releases/download/v1.0.0-20250103/EIC7700X_SoC_Technical_Reference_Manual_Part1.pdf
+Signed-off-by: Han Gao <gaohan@iscas.ac.cn>
+Acked-by: Xuyang Dong <dongxuyang@eswincomputing.com>
+Link: https://patch.msgid.link/20261125-eic7700-cpu-pll-postdiv-v1-1-b1ccd6339a20@iscas.ac.cn
+Signed-off-by: Brian Masney <masneyb@kernel.org>
+
+ASoC: sti: Return irqreturn_t instead of -EPERM in uni_player_irq_handler()
+
+When UNIPERIF_ITM_UNDERFLOW_REC_DONE_MASK fires while
+player->underflow_enabled is false, uni_player_irq_handler() sets
+ret = -EPERM and returns it as irqreturn_t. Returning a negative errno
+from a hardirq handler triggers report_bad_irq() in note_interrupt()
+and bypasses unhandled-IRQ storm accounting (while also clobbering
+IRQ_HANDLED if an earlier status bit was handled in the same call).
+
+Leave ret unchanged (IRQ_NONE by default, or IRQ_HANDLED if an earlier
+error bit was handled) instead of overwriting it with -EPERM.
+
+Found via Clang -Wassign-enum on an x86_64 allyesconfig build.
+Verified by building sound/soc/sti/uniperif_player.o with LLVM=1 W=1
+(-Werror) and -Wassign-enum; not runtime-tested on STi hardware.
+
+Fixes: 76c2145ded6b ("ASoC: sti: Add CPU DAI driver for playback")
+Signed-off-by: Ian Rogers <irogers@google.com>
+Link: https://patch.msgid.link/20261119171111.1538575-1-irogers@google.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+qed: Fix missing bar_id comparison in qed_hw_bar_size()
+
+When PGLUE_B_REG_PF_BAR{0,1}_SIZE reads back as 0 on older management
+firmware with multi-hwfn devices, qed_hw_bar_size() logs that it assumes
+256 KiB for GRC (BAR_ID_0) and 512 KiB for DB (BAR_ID_1), but evaluates:
+
+  return BAR_ID_0 ? 256 * 1024 : 512 * 1024;
+
+Because BAR_ID_0 is enum constant 0, the ternary condition is always
+false and qed_hw_bar_size() unconditionally returns 512 KiB even for
+BAR_ID_0, doubling the computed GRC BAR offset for the second hardware
+function.
+
+Compare bar_id == BAR_ID_0 as intended (matching the bar_reg selection
+at the top of qed_hw_bar_size()).
+
+Found by enabling Clang's -Wunreachable-code on an x86_64 allyesconfig
+build, with AI coding assistant help to audit the warning and prepare
+the fix. Build-tested with Clang; not runtime-tested on QLogic hardware.
+
+Fixes: c2035eea3e9e ("qed: Correct BAR sizes for older MFW")
+Signed-off-by: Ian Rogers <irogers@google.com>
+Reviewed-by: Daniel Machon <daniel.machon@microchip.com>
+Link: https://patch.msgid.link/20261119170412.1511344-1-irogers@google.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+drm/xe: Add debug configfs option to force OCODE load
+
+The late-bind worker skips uploading OCODE when SysCtrl reports it is
+already running.
+Add a debug-only configfs attribute, force_ocode_load, under the
+per-device xe configfs directory. When set, the late-bind worker skips
+the "OCODE already running" check at probe and uploads the cached
+OCODE payload.
+
+The attribute must be set before binding the device:
+
+	echo 1 > /sys/kernel/config/xe/0000:03:00.0/force_ocode_load
+
+v2: Rename configfs (Rodrigo)
+    Apply the override on both probe and resume paths (Rodrigo)
+
+Signed-off-by: Sk Anirban <sk.anirban@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20261125125011.192907-6-sk.anirban@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe: Skip OCODE late bind if already running
+
+OCODE keeps running across driver reloads and warm resets. Despite
+this, the late-bind worker re-uploads it on every probe and resume.
+The firmware is not expected to handle back-to-back reloads, and the
+extra delay of reloading an active OCODE can lead to firmware issues.
+
+Check the OCODE status through SysCtrl in the late-bind worker before
+uploading, and skip the upload if OCODE is already initialized. If the
+status query fails or OCODE is not ready, fall back to the existing
+upload.
+
+As a result, a newer OCODE blob is only used after the next power
+cycle. Comparing the running version against the blob is left for
+later, once firmware provides a reliable way to read it.
+
+v2: Update commit message (Rodrigo)
+
+Signed-off-by: Sk Anirban <sk.anirban@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20261125125011.192907-5-sk.anirban@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+tipc: zero the pad bytes between bundled messages
+
+tipc_msg_bundle() places each message in a bundle at a 4-byte aligned
+offset. It extends the bundle with skb_put() to cover both the padding
+and the message, but copies only the message, so the 0 to 3 pad bytes
+before it keep whatever was in the skb's tailroom, and they are sent to
+the peer node.
+
+Zero the pad bytes. Commit 81c600c26302 ("tipc: Dont send random pad
+bytes in RESET/ACTIVATE messages") fixed the same kind of leak in link
+protocol messages.
+
+Reproduced on v7.4-rc3 with two QEMU guests as TIPC nodes, booted with
+slub_debug=P, which fills free slab objects with 0x6b. One guest sends
+60,000 SOCK_RDM messages with 41, 45 and 37 bytes of data to the other.
+That fills the link window, so some are bundled, and a packet socket on
+the sender captures the outgoing frames. Without this patch every
+captured pad byte was 0x6b; with it they are all zero and every message
+is still delivered. No other kernel changes, debug code or error
+injection were needed, and there is no TIPC selftest to run.
+
+The issue was found by Claude Opus 5.5 running Quality Playbook, an
+LLM-driven code review tool:
+https://github.com/andrewstellman/quality-playbook
+The fix and this changelog were drafted with the same tool and reviewed
+by me.
+
+Fixes: b97bf3fd8f6a ("[TIPC] Initial merge")
+Signed-off-by: Andrew Stellman <astellman@stellman-greene.com>
+Reviewed-by: Tung Nguyen <tung.quang.nguyen@est.tech>
+Link: https://patch.msgid.link/20261119184127.24931-1-astellman@stellman-greene.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+mptcp: gate diag sequence counters on CAP_NET_ADMIN
+
+In net/mptcp/diag.c, subflow_get_info() restricts MPTCP sequence-related
+subflow attributes (rel_write_seq, map_seq, map_subflow_seq, ssn_offset)
+to callers holding CAP_NET_ADMIN in the network namespace.
+
+However, mptcp_diag_get_info() unconditionally exports mptcpi_write_seq,
+mptcpi_snd_una, and mptcpi_rcv_nxt via INET_DIAG_INFO because
+.idiag_get_info does not receive the caller's net_admin status. Any
+unprivileged local user can therefore dump or query cross-UID MPTCP
+sockets by token via SOCK_DIAG_BY_FAMILY and read live 64-bit MPTCP Data
+Sequence Numbers.
+
+Emit INET_DIAG_INFO from an .idiag_get_aux callback in mptcp_diag (which
+already receives net_admin from inet_sk_diag_fill(), while msk never
+sets icsk_ca_ops so netlink attribute ordering is unchanged) and zero
+mptcpi_write_seq, mptcpi_snd_una, and mptcpi_rcv_nxt when !net_admin.
+getsockopt(SOL_MPTCP, MPTCP_INFO) for the socket owner and token-based
+lookup in mptcp_diag_dump_one() remain unchanged.
+
+This issue was discovered with an AI-assisted code review tool (ARTIST)
+and reproduced in QEMU/KVM on an unmodified v7.4-rc3 kernel without
+kernel modifications or error injection.
+
+Fixes: ac3b45f60954 ("mptcp: add MPTCP socket diag interface")
+Cc: stable@vger.kernel.org
+Signed-off-by: Dominik Maier <dmnk@google.com>
+Tested-by: Kalpan Jani <kalpan.jani@mpiricsoftware.com>
+Reviewed-by: Matthieu Baerts (NGI0) <matttbe@kernel.org>
+Link: https://patch.msgid.link/20261119192159.2646113-1-dmnk@google.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+docs: UML: user_mode_linux_howto_v2: Fix bracket
+
+Add missing ')'.
+
+CC: Renzo Davoli <renzo@cs.unibo.it>
+Signed-off-by: Manuel Ebner <manuelebnerli@mailbox.org>
+Acked-By: Renzo Davoli <renzo@cs.unibo.it>
+Acked-By: Anton Ivanov <anton.ivanov@cambridgegreys.com>
+Signed-off-by: Jonathan Corbet <corbet@lwn.net>
+Message-ID: <20261120175509.1369714-2-manuelebnerli@mailbox.org>
+
+drm/bridge: analogix_dp: Use str_supported_unsupported() helper
+
+Replace hard-coded strings with the str_supported_unsupported() helper.
+This unifies the output and helps the linker with deduplication, which
+can result in a smaller binary.
+
+Signed-off-by: Thorsten Blum <blum@kernel.org>
+Reviewed-by: Damon Ding <damon.ding@rock-chips.com>
+Link: https://patch.msgid.link/20261111164243.77775-2-blum@kernel.org
+Signed-off-by: Luca Ceresoli <luca.ceresoli@bootlin.com>
+
+arm64: dts: freescale: imx93: Add MIPI DSI controller node
+
+Add dsi node to the i.MX93 for support with mipi dsi panels.
+
+Signed-off-by: Frank Obergfell <frank.obergfell@bytesatwork.ch>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+drm/mipi-dbi: hide unused mipi_dbi_dcs_read_commands array
+
+When -Wunused-const-variable is enabled and SPI is turned off, gcc
+warns about this array being unused but defined locally:
+
+drivers/gpu/drm/drm_mipi_dbi.c:79:17: error: 'mipi_dbi_dcs_read_commands' defined but not used [-Werror=unused-const-variable=]
+   79 | static const u8 mipi_dbi_dcs_read_commands[] = {
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Move it into the block that actually uses it.
+
+Signed-off-by: Arnd Bergmann <arnd@arndb.de>
+Reviewed-by: Luca Ceresoli <luca.ceresoli@bootlin.com>
+Link: https://patch.msgid.link/20261111092404.2117072-1-arnd@kernel.org
+Signed-off-by: Luca Ceresoli <luca.ceresoli@bootlin.com>
+
+arm64: dts: imx8mp-verdin: Add Mezzanine with Toradex Display 10.1" LVDS V2
+
+Add a device tree overlay enabling the Toradex Capacitive Touch Display
+10.1" LVDS V2 on the Verdin Development Board with Verdin iMX8M Plus
+Mezzanine expansion board. The panel connects via the i.MX8M Plus LCDIF
+on the Mezzanine LVDS interface (J10). The panel is an Opto Logic
+SCX1001511GGC49 10.1" WXGA TFT LCD LVDS and the touch input is provided
+by an ILITEK ILI251x capacitive touch controller.
+
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-lvds
+Link: https://developer.toradex.com/hardware/verdin-som-family/add-ons/verdin-imx8m-plus-mezzanine
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-verdin: Add Toradex DSI to LVDS adapter with the 10.1" V2 display
+
+Add a device tree overlay for the Toradex DSI to LVDS Adapter with the
+Toradex Capacitive Touch Display 10.1" LVDS V2. The adapter connects to the
+Verdin DSI_1 interface. It is based on the Texas Instruments SN65DSI84
+DSI-to-LVDS bridge and drives an Opto Logic SCX1001511GGC49 10.1" WXGA TFT
+LCD LVDS panel. Touch input is provided by an ILITEK ILI251x capacitive
+touch controller.
+
+Link: https://developer.toradex.com/hardware/accessories/add-ons/dsi-lvds-adapter
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-lvds
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-verdin: Add Toradex Capacitive Touch Display 10.1" LVDS V2
+
+Add a device tree overlay for the Toradex Capacitive Touch Display 10.1"
+LVDS V2 connected via Verdin iMX8M Plus LCDIF on carrier boards exposing
+LVDS interface (e.g., Mallow). The panel is an Opto Logic
+SCX1001511GGC49 10.1" WXGA TFT LCD and the touch input is provided by an
+ILITEK ILI251x capacitive touch controller.
+
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-lvds
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-verdin: Add Mezzanine with Toradex Display 10.1" LVDS
+
+Add a device tree overlay enabling the Toradex Capacitive Touch Display
+10.1" LVDS on the Verdin Development Board with Verdin iMX8M Plus
+Mezzanine expansion board. The panel connects via the i.MX8M Plus LCDIF
+on the Mezzanine LVDS interface (J10). The panel is a LogicTechno
+LT170410-2WHC 10.1" WXGA IPS LCD and the touch input is provided by an
+Atmel MaxTouch capacitive touch controller.
+
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-lvds
+Link: https://developer.toradex.com/hardware/verdin-som-family/add-ons/verdin-imx8m-plus-mezzanine
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-verdin: Add Toradex DSI to LVDS adapter with 10.1" display
+
+Add a device tree overlay for the Toradex DSI to LVDS Adapter with the
+Toradex Capacitive Touch Display 10.1" LVDS. The adapter connects to the
+Verdin DSI_1 interface. It is based on the Texas Instruments SN65DSI84
+DSI-to-LVDS bridge and drives a LogicTechno LT170410-2WHC 10.1" WXGA LVDS
+panel. Touch input is provided by an Atmel MaxTouch capacitive touch
+controller.
+
+Link: https://developer.toradex.com/hardware/accessories/add-ons/dsi-lvds-adapter
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-lvds
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-verdin: Add Toradex Capacitive Touch Display 10.1" LVDS
+
+Add a device tree overlay for the Toradex Capacitive Touch Display 10.1"
+LVDS connected via Verdin iMX8M Plus LCDIF on carrier boards exposing LVDS
+interface (e.g., Mallow). The panel is a LogicTechno LT170410-2WHC 10.1"
+WXGA IPS LCD and the touch input is provided by an Atmel MaxTouch
+capacitive touch controller.
+
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-lvds
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-icore: add Engicam C.TOUCH 2.0 LVDS display overlay
+
+Add an overlay for the C.TOUCH 2.0 carrier board fitted with the
+AM-1280800W8TZQW-T00H 10.1" 1280x800 LVDS panel (C.TOUCH 2.0 10.1"
+Open Frame). Its touchscreen is connected over USB, so there is no
+touchscreen node.
+
+Signed-off-by: Dario Binacchi <dario.binacchi@amarulasolutions.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-icore: support Engicam i.Core MX8M Plus FE C.TOUCH 2.0 board
+
+Support Engicam i.Core MX8M Plus Fast Ethernet C.TOUCH 2.0 board with:
+
+ - 10/100 Ethernet
+ - CAN
+ - RTC
+ - USB host, through an on-board hub
+ - USB OTG, device only
+ - Micro SD card connector
+ - LVDS display connector
+
+The C.TOUCH 2.0 carrier board is described in a separate dtsi, so that
+it can be shared with the other i.Core MX8M Plus SoMs.
+
+Signed-off-by: Dario Binacchi <dario.binacchi@amarulasolutions.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-icore: support Engicam i.Core MX8M Plus FE SoM
+
+Support Engicam i.Core MX8M Plus Fast Ethernet SoM, a variant of the
+i.Core MX8M Plus SoM which embeds a SMSC LAN8710 10/100 Ethernet PHY
+connected to the EQOS controller in RMII mode.
+
+Signed-off-by: Dario Binacchi <dario.binacchi@amarulasolutions.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+dt-bindings: arm: fsl: support Engicam i.Core MX8M Plus FE C.TOUCH 2.0 board
+
+Add devicetree bindings for Engicam i.Core MX8M Plus Fast Ethernet
+C.TOUCH 2.0 board based on the Engicam i.Core MX8M Plus Fast Ethernet
+SoM (System-on-Module).
+
+Unlike the i.Core MX8M Plus SoM, the Fast Ethernet variant embeds an
+RMII 10/100 Ethernet PHY, so a dedicated SoM compatible is added.
+
+The use of an enum for a single element is justified by the future
+addition of other boards based on the same SoM.
+
+Signed-off-by: Dario Binacchi <dario.binacchi@amarulasolutions.com>
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-icore-mx8mp: enable the watchdog
+
+Enable the watchdog, asserting WDOG_B on timeout. On the SoM the signal
+is connected to the PMIC, which resets the whole board.
+
+Tested on the i.Core MX8M Plus Fast Ethernet variant.
+
+Signed-off-by: Dario Binacchi <dario.binacchi@amarulasolutions.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-toradex-smarc: Add Toradex Capacitive Touch Display 7" DSI
+
+Add a device tree overlay for the Toradex Capacitive Touch Display 7"
+on the Toradex SMARC Development Board DSI connector. The display
+features an internal Texas Instruments SN65DSI83 DSI-to-LVDS bridge
+driving a Riverdi RVT70HSLNWCA0 7" WSVGA IPS TFT LCD panel. The touch
+input is provided by an Ilitek ILI2132 capacitive touch controller.
+
+The overlay is also combined with the SMARC Development Board device
+tree to provide a ready-to-use DTB.
+
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-7inch-dsi
+Link: https://developer.toradex.com/hardware/accessories/add-ons/dsi-display-adapter
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-toradex-smarc: Add Toradex Capacitive Touch Display 10.1" LVDS V2
+
+Add a device tree overlay for the Toradex Capacitive Touch Display 10.1"
+V2 on the Toradex SMARC Development Board LVDS0 interface. The panel is
+an Opto Logic SCX1001511GGC49 10.1" WXGA TFT LCD and the touch input is
+provided by an ILITEK ILI251x capacitive touch controller.
+
+The overlay is also combined with the Toradex SMARC Development Board
+device tree to provide a ready-to-use DTB.
+
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-lvds
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-toradex-smarc: Add Toradex Capacitive Touch Display 10.1" LVDS
+
+Add a device tree overlay for the Toradex Capacitive Touch Display
+10.1" on the Toradex SMARC Development Board LVDS0 interface. The panel
+is a LogicTechno LT170410-2WHC 10.1" WXGA IPS LCD and the touch input is
+provided by an Atmel maXTouch capacitive touch controller.
+
+The overlay is also combined with the SMARC Development Board device
+tree to provide a ready-to-use DTB.
+
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-lvds
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-toradex-smarc: Add on-carrier 3.3V regulator
+
+Describe the fixed 3.3 V rail of the Toradex SMARC Development Board as
+a regulator, like the existing on-carrier 1.8 V rail, so it can be
+referenced as a supply by the devices it powers.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+docs: submitting-patches: use :ref: links and remove unused anchor
+
+Convert three plain-text references to the "Tagging people requires
+permission" section into proper :ref: links using the existing
+tagging_people anchor. Remove the explicit_in_reply_to anchor, which is not
+referenced anywhere.
+
+Signed-off-by: Zenghui Yu <zenghui.yu@linux.dev>
+Tested-by: Randy Dunlap <rdunlap@infradead.org>
+Reviewed-by: Randy Dunlap <rdunlap@infradead.org>
+Signed-off-by: Jonathan Corbet <corbet@lwn.net>
+Message-ID: <20261121163923.73026-1-zenghui.yu@linux.dev>
+
+arm64: dts: imx8mp-toradex-smarc: Add Toradex Capacitive Touch Display 10.1" DSI
+
+Add a device tree overlay for the Toradex Capacitive Touch Display
+10.1" on the Toradex SMARC Development Board DSI connector. The display
+features an internal Texas Instruments SN65DSI83 DSI-to-LVDS bridge
+driving a Riverdi RVT101HVLNWC00 10.1" WXGA IPS TFT LCD panel. The touch
+input is provided by an Ilitek ILI2132 capacitive touch controller.
+
+The overlay is also combined with the SMARC Development Board device
+tree to provide a ready-to-use DTB.
+
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-dsi
+Link: https://developer.toradex.com/hardware/accessories/add-ons/dsi-display-adapter
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-toradex-smarc: Add DSI to HDMI adapter overlay
+
+Add a device tree overlay for the Toradex DSI to HDMI Adapter, an
+accessory that connects to the Toradex SMARC Development Board DSI
+connector and provides a full-size HDMI Type-A output. The adapter is
+based on the Lontium LT8912B DSI-to-HDMI bridge.
+
+The overlay is also combined with the SMARC Development Board device
+tree to provide a ready-to-use DTB.
+
+Link: https://developer.toradex.com/hardware/accessories/add-ons/dsi-hdmi-adapter
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-skov: fix input supply properties
+
+The nxp,pca9450c node used the non-standard 'vin-supply' binding until now.
+Upstream commit 4c33cef58965eb655a0a ("regulator: pca9450: link regulator
+inputs to supply groups") added support for 'in*-supply' bindings, so move
+to this standardized binding to fix errors on boot:
+
+  nxp-pca9450 0-0025: Failed to create device link (0x180) with supplier
+    regulator-5v-p for
+    /soc@0/bus@30800000/i2c@30a20000/pmic@25/regulators/LDO1
+
+Suggested-by: Ahmad Fatoum <a.fatoum@pengutronix.de>
+Signed-off-by: Roland Hieber <rhi@pengutronix.de>
+Fixes: 6d382d51d979 ("arm64: dts: freescale: Add SKOV IMX8MP CPU revB board")
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-verdin: Add Toradex DSI to LVDS adapter with the 10.1" V2 display
+
+Add a device tree overlay for the Toradex DSI to LVDS Adapter with the
+Toradex Capacitive Touch Display 10.1" LVDS V2. The adapter connects to the
+Verdin DSI_1 interface. It is based on the Texas Instruments SN65DSI84
+DSI-to-LVDS bridge and drives an Opto Logic SCX1001511GGC49 10.1" WXGA TFT
+LCD LVDS panel. Touch input is provided by an ILITEK ILI251x capacitive
+touch controller.
+
+Link: https://developer.toradex.com/hardware/accessories/add-ons/dsi-lvds-adapter
+Link: https://developer.toradex.com/hardware/accessories/displays/capacitive-touch-display-101inch-lvds
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-verdin: Rename Toradex display overlays
+
+The Toradex Capacitive Touch Display 10.1" LVDS, Toradex Capacitive
+Touch Display 10.1" DSI and 7" DSI are Toradex accessories, and the
+overlay names are their product names. The naming pattern
+"panel-cap-touch-<N>inch-<interface>" reads as a generic panel
+description and could just as well name another vendor's display.
+
+Prefix the accessory overlays with their vendor, "tdx", as is already
+done for third-party accessories on Toradex boards (e.g. "rpi" in
+k3-am625-verdin-rpi-display-2-7in.dtso). The combined DTBs are renamed
+accordingly.
+
+Additionally, the Toradex Capacitive Touch Display 10.1" LVDS has a
+correspondent V2 that is meant to be its successor. Encode the major
+version number by adding a "-v1" suffix in this overlay's name as well.
+
+Link: https://lore.kernel.org/all/20261026111149.GA46946@francesco-nb/
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx952: rename soc to soc@0
+
+Rename soc to soc@0 to fix warning (W=1)
+  arch/arm64/boot/dts/freescale/imx952.dtsi:348.6-1539.4: Warning (unit_address_vs_reg): /soc: node has a reg or ranges property, but no unit name
+
+Reviewed-by: Daniel Baluta <daniel.baluta@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95: rename bus@4c100000 to hsio-bus
+
+Rename bus@4c100000 to hsio-bus to warning (W=1).
+  arch/arm64/boot/dts/freescale/imx95.dtsi:1878.16-1907.5: Warning (unit_address_vs_reg): /soc/bus@4c100000: node has a unit name, but no reg or ranges property
+
+Acked-by: Alexander Stein <alexander.stein@ew.tq-group.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx: remove unnecessary #address-cells and #size-cells
+
+Remove unnecessary #address-cells and #size-cells to fix the dtb W=1 warning:
+  Warning (avoid_unnecessary_addr_size): /soc@0/bus@30800000/i2c@30a20000/gsc@20: unnecessary #address-cells/#size-cells without "ranges", "dma-ranges" or child "reg" or "ranges" property
+
+Reviewed-by: Alexander Stein <alexander.stein@ew.tq-group.com> # TQMLX2160A
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: fsl-lx216x: remove #address-cells and #size-cells from pinctrl node
+
+The pinmux node has no address-based child nodes, so '#address-cells' and
+'#size-cells' are unnecessary. Remove them to fix the following W=1 warning:
+
+  arch/arm64/boot/dts/freescale/fsl-lx216x.dtsi:1534.34-1704.5: Warning (avoid_unnecessary_addr_size): /soc/pinmux@70010012c: unnecessary #address-cells/#size-cells without "ranges", "dma-ranges" or child "reg" or "ranges" property
+
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mq: remove #address-cells and #size-cells in dsi@30a00000
+
+No children nodes under dsi@30a00000, so remove '#address-cells' and
+'#size-cells' to fix warning with (W=1):
+
+arch/arm64/boot/dts/freescale/imx8mq.dtsi:1247.27-1297.6: Warning (avoid_unnecessary_addr_size): /soc@0/bus@30800000/dsi@30a00000: unnecessary #address-cells/#size-cells without "ranges", "dma-ranges" or child "reg" or "ranges" property
+  DTC [C] arch/arm64/boot/dts/freescale/imx8mq-kontron-pitx-imx8m.dtb
+
+Acked-by: Alexander Stein <alexander.stein@ew.tq-group.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: s32n79: add @addr for *-bus node
+
+Add address suffix for bus node to fix warning (W=1)
+  arch/arm64/boot/dts/freescale/s32n79.dtsi:15.10-54.4: Warning (unit_address_vs_reg): /cis-bus: node has a reg or ranges property, but no unit name
+
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+dt-bindings: embedded-controller: remove #address-cells and #size-cells from required
+
+The "^fan-controller@[0-9a-f]+$" child node is optional, so it is not
+necessary to always have address-based child nodes.
+
+"refer to the board hardware user manuals to see what features are present"
+Means fan-controller is optional, which may not present at boards.
+
+Remove '#address-cells' and '#size-cells' from the required list.
+
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+dt-bindings: display: remove #address-cells and #size-cells off requires
+
+The display panel node is not necessary located in dsi node. So remove
+these from requires list.
+
+Acked-by: Alexander Stein <alexander.stein@ew.tq-group.com>
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-19x19-frdm-pro: Add DMIC codec to replace dummy codec for micfil
+
+The "fsl,imx-audio-card" machine driver uses a dummy codec by default
+which does not allow configuring the channel number according to the
+board design. Replace it with a proper "dmic-codec" node configured
+for 2 channels to match the DMIC hardware layout on the board.
+
+Fixes: 815fe2e0e65b ("arm64: dts: freescale: add i.MX95 19x19 FRDM PRO board dts")
+Signed-off-by: Shengjiu Wang <shengjiu.wang@nxp.com>
+Reviewed-by: Chancel Liu <chancel.liu@gmail.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-19x19-evk: Add DMIC codec to replace dummy codec for micfil
+
+The "fsl,imx-audio-card" machine driver uses a dummy codec by default
+which does not allow configuring the channel number according to the
+board design. Replace it with a proper "dmic-codec" node configured
+for 2 channels to match the DMIC hardware layout on the i.MX95 19x19
+EVK board.
+
+Fixes: 288c31c92f45 ("arm64: dts: imx95-19x19-evk: Add audio related nodes")
+Signed-off-by: Shengjiu Wang <shengjiu.wang@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-15x15-evk: Add DMIC codec to replace dummy codec for micfil
+
+The "fsl,imx-audio-card" machine driver uses a dummy codec by default
+which does not allow configuring the channel number according to the
+board design. Replace it with a proper "dmic-codec" node configured
+for 2 channels to match the DMIC hardware layout on the i.MX95 15x15
+EVK board.
+
+Fixes: e3e8b199aff8 ("arm64: dts: imx95: Add imx95-15x15-evk support")
+Signed-off-by: Shengjiu Wang <shengjiu.wang@nxp.com>
+Reviewed-by: Chancel Liu <chancel.liu@gmail.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx943-evk: Add num-channels to DMIC codec node
+
+Add num-channels = <4> to the dmic-codec node to match the DMIC
+hardware layout on the i.MX943 EVK board.
+
+Fixes: 715dc11c78d8 ("arm64: dts: imx943-evk: Add PDM microphone sound card support")
+Signed-off-by: Shengjiu Wang <shengjiu.wang@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-9x9-qsb: Add DMIC codec to replace dummy codec for micfil
+
+The "fsl,imx-audio-card" machine driver uses a dummy codec by default
+which does not allow configuring the channel number according to the
+board design. Replace it with a proper "dmic-codec" node configured
+for 4 channels to match the DMIC hardware layout on the i.MX93 9x9
+QSB board.
+
+Fixes: 31b2f4e4c4f7 ("arm64: dts: imx93-9x9-qsb: Add PDM microphone sound card support")
+Signed-off-by: Shengjiu Wang <shengjiu.wang@nxp.com>
+Reviewed-by: Chancel Liu <chancel.liu@gmail.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-11x11-evk: Add DMIC codec to replace dummy codec for micfil
+
+The "fsl,imx-audio-card" machine driver uses a dummy codec by default
+which does not allow configuring the channel number according to the
+board design. Replace it with a proper "dmic-codec" node configured
+for 4 channels to match the DMIC hardware layout on the i.MX93 11x11
+EVK board.
+
+Fixes: fcfa86b3e02c ("arm64: dts: imx93-11x11-evk: Add PDM microphone sound card support")
+Signed-off-by: Shengjiu Wang <shengjiu.wang@nxp.com>
+Reviewed-by: Chancel Liu <chancel.liu@gmail.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx91-11x11-evk: Add DMIC codec to replace dummy codec for micfil
+
+The "fsl,imx-audio-card" machine driver uses a dummy codec by default
+which does not allow configuring the channel number according to the
+board design. Replace it with a proper "dmic-codec" node configured
+for 4 channels to match the DMIC hardware layout on the i.MX91 11x11
+EVK board.
+
+Fixes: c85b67e2ab5f ("arm64: dts: imx91-11x11-evk: Add PDM microphone sound card support")
+Signed-off-by: Shengjiu Wang <shengjiu.wang@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-frdm: Add overlay for EQOS PTP event pins
+
+On the FRDM-IMX8MPLUS, pins 13 and 28 of the J18 expansion header are
+wired to the SoC pads GPIO1_IO08 and GPIO1_IO09. Very few boards
+bring PTP event signals out to a header, so this is a valuable feature
+for PTP work. Add an overlay that connects the two pads to PTP event
+channel 0 of the EQOS Ethernet controller:
+
+  J18 pin 13 (GPIO1_IO08): ENET_QOS_1588_EVENT0_AUX_IN, external
+                           timestamp input
+  J18 pin 28 (GPIO1_IO09): ENET_QOS_1588_EVENT0_OUT, periodic output
+
+The input must be EVENT0_AUX_IN, not EVENT0_IN: the stmmac driver
+timestamps external events with the auxiliary snapshot; with EVENT0_IN
+no timestamps are captured.
+
+Tested with pin 28 wired to pin 13: a 1 Hz periodic output on channel
+0 was timestamped on external timestamp channel 0.
+
+Signed-off-by: James Clark <jjc@jclark.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: Add EL2 virtual timer interrupt
+
+The ARMv8.2 based CPUs used in a number of NXP/FSL SoCs are missing
+the EL2 virtual timer interrupt. Add it.
+
+Signed-off-by: Marc Zyngier <maz@kernel.org>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: Correct white-space style
+
+Correct minor style issues around white-spaces (e.g. double space before
+'=', missing space before bracket or colon) to fix dt-style-check
+warnings like:
+
+  imx91-toradex-osm.dtsi:75: [redundant-whitespace] extra whitespace after :
+
+Signed-off-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Reviewed-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-aquila: Add Lotus Carrier Board
+
+Add support for the Aquila iMX95 SoM mated with the Lotus Carrier Board.
+Lotus is a carrier board for the Aquila family featuring a small form
+factor (Nano-ITX 120mm x 120mm) and built for volume production.
+
+I2S_1_BCLK, GPIO_07 and GPIO_08 are used as digital input readbacks for
+the Isolated Digital IOs on the Lotus Carrier Board. Add pingroups
+muxing these pins as GPIOs in the Lotus device tree, with no pull-ups or
+pull-downs, since the Isolated Digital IO circuit includes external
+pull-downs for the readback pins.
+
+Link: https://www.toradex.com/computer-on-modules/aquila-arm-family/nxp-imx95
+Link: https://www.toradex.com/products/carrier-board/lotus
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Reviewed-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-aquila: Add GPIO pingroups for the Lotus Carrier Board
+
+The PWM_4_DP and I2S_1_* signal pins, except for I2S_1_BCLK, are used as
+GPIOs for SFP+ low-speed signals on boards which contain an SFP+ Cage.
+
+Add pingroups muxing those pins to their GPIO functions and update the
+gpio-line-names properties with the newly added GPIO pins. Additionally
+extend the modified gpio-line-names arrays to their full size.
+
+Also add the I2S_1_BCLK pin (AQUILA_B20) to gpio-line-names, as it is
+used as an Isolated Digital IO readback on the Lotus Carrier Board.
+
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Reviewed-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+dt-bindings: arm: fsl: Add Aquila iMX95 with Lotus board
+
+Add the Lotus Carrier Board mated with the Toradex Aquila iMX95.
+
+Link: https://www.toradex.com/products/carrier-board/lotus
+Signed-off-by: Leonardo Costa <leonardo.costa@toradex.com>
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Reviewed-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-var-smarc: Add support for Variscite Echo board
+
+Add device tree support for the Variscite Echo carrier board with the
+VAR-SMARC-MX8M-PLUS system on module.
+
+The Echo board includes:
+- uSD card support
+- USB ports and OTG
+- Two Gigabit Ethernet interfaces
+- UART, SPI and I2C interfaces
+- HDMI display interface
+- WM8904 audio codec
+- Capacitive touchscreen
+- GPIO expanders, buttons and LED
+- PCIe interface
+- CAN peripherals
+
+Link: https://variscite.com/carrier-boards/echo-board/
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+dt-bindings: power: spacemit: Add power domain controller IDs
+
+Add initial power domain driver support for SpacemiT K1/K3 SoC, The Power
+Domain Controller is SoC internal module which is part of APMU (Advanced
+Power Management Unit), it is responsible for managing power across multi
+power domains, which includes power on/off, isolation, power-on sequence.
+
+The DT documentation for the power domains already exists in file of
+spacemit,k1-syscon.yaml.
+
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Tested-by: Iker Pedrosa <ikerpedrosam@gmail.com>
+Reviewed-by: Iker Pedrosa <ikerpedrosam@gmail.com>
+Signed-off-by: Yixun Lan <dlan@kernel.org>
+Signed-off-by: Ulf Hansson <ulfh@kernel.org>
+
+docs: digsig: fix siglen parameter name in digsig_verify()
+
+The kernel-doc excerpt for digsig_verify() names the signature length
+parameter @sigen, but the parameter is called siglen in both
+include/linux/digsig.h and lib/digsig.c. Use the correct name.
+
+Signed-off-by: Baran Tuna <barant@fastmail.com>
+Acked-by: Randy Dunlap <rdunlap@infradead.org>
+Signed-off-by: Jonathan Corbet <corbet@lwn.net>
+Message-ID: <d548d5aed35fb8b664fcc31dc21773a251205399.1795452233.git.barant@fastmail.com>
+
+arm64: dts: Add support for Variscite VAR-SMARC-MX8M-PLUS
+
+Add device tree support for the Variscite VAR-SMARC-MX8M-PLUS system on
+module. This SOM is designed to be used with various carrier boards.
+
+The module includes:
+- NXP i.MX8M Plus MPU processor
+- Up to 8GB of LPDDR4 memory
+- Up to 128GB of eMMC storage memory
+- Two integrated 10/100/1000 Mbps Ethernet transceivers
+- WM8904 audio codec
+- Dual-band Wi-Fi 6 and Bluetooth
+- USB 3.0 hub
+- GPIO expander
+- RTC, EEPROM and ST33 TPM
+
+Only SOM-specific peripherals are enabled by default. Carrier board
+specific interfaces are left disabled to be enabled in the respective
+carrier board device trees.
+
+Link: https://variscite.com/system-on-module-som/i-mx-8/i-mx-8m-plus/var-smarc-mx8m-plus/
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+dt-bindings: arm: fsl: Add Variscite VAR-SMARC-MX8M Plus
+
+Add compatible strings for the Variscite VAR-SMARC-MX8M Plus module
+and its Echo development board.
+
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-toradex-osm: Add SPI aliases
+
+The OSM specification defines the module interfaces and their naming,
+SPI_A and SPI_B being the SPI buses available to the carrier board,
+implemented by lpspi4 and lpspi1 on Toradex OSM iMX95.
+
+Without aliases the Linux SPI bus numbers are assigned dynamically and
+can change with the carrier board or probe order. Add spi0 and spi1
+aliases so the bus numbers in sysfs and the spidev names follow the
+OSM interface order, SPI_A being spi0 and SPI_B spi1.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-imx91-toradex-osm-common: Add SPI aliases
+
+The OSM specification defines the module interfaces and their naming,
+SPI_A and SPI_B being the SPI buses available to the carrier board,
+implemented by lpspi8 and lpspi1 on Toradex OSM iMX93 and iMX91.
+
+Without aliases the Linux SPI bus numbers are assigned dynamically and
+can change with the carrier board or probe order. Add spi0 and spi1
+aliases so the bus numbers in sysfs and the spidev names follow the
+OSM interface order, SPI_A being spi0 and SPI_B spi1.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-imx91-lino-common: Add SPI aliases
+
+The Lino family pinout defines the SoM interfaces and their numbering,
+SPI_1 and SPI_2 being the SPI buses available to the carrier board,
+implemented by lpspi8 and lpspi1 on Lino iMX93 and iMX91.
+
+Without aliases the Linux SPI bus numbers are assigned dynamically and
+can change with the carrier board or probe order. Add spi0 and spi1
+aliases so the bus numbers in sysfs and the spidev names follow the
+Lino interface numbering, zero-based with SPI_1 being spi0.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8-apalis: Add SPI aliases
+
+The Apalis family pinout defines the SoM interfaces and their
+numbering, SPI1 and SPI2 being the SPI buses available to the carrier
+board, implemented by lpspi0 and lpspi2 on Apalis iMX8.
+
+imx8qm.dtsi numbers lpspi0 as spi0 and lpspi2 as spi2, so SPI2 does
+not match the Apalis numbering. Add spi0 and spi1 aliases in the SoM
+dtsi, zero-based with SPI1 being spi0, and delete the inherited spi2,
+so lpspi2 is bus 1 and carries a single alias.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-aquila: Add SPI aliases
+
+The Aquila family pinout defines the SoM interfaces and their
+numbering, SPI_1 and SPI_2 being the SPI buses available to the carrier
+board, implemented by lpspi6 and lpspi4 on Aquila iMX95.
+
+Without aliases the Linux SPI bus numbers are assigned dynamically and
+can change with the carrier board or probe order. Add spi0 and spi1
+aliases so the bus numbers in sysfs and the spidev names follow the
+Aquila interface numbering, zero-based with SPI_1 being spi0.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-toradex-smarc: Add SPI aliases
+
+The SMARC specification defines the module interfaces and their
+numbering, SPI0 and SPI1 being the SPI buses available to the carrier
+board, implemented by lpspi6 and lpspi4 on Toradex SMARC iMX95.
+
+Without aliases the Linux SPI bus numbers are assigned dynamically and
+can change with the carrier board or probe order. Add spi0 and spi1
+aliases so the bus numbers in sysfs and the spidev names match the
+SMARC interface numbering.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-toradex-smarc: Add SPI aliases
+
+The SMARC specification defines the module interfaces and their
+numbering, SPI0 and SPI1 being the SPI buses available to the carrier
+board, implemented by ecspi1 and ecspi2 on Toradex SMARC iMX8MP.
+
+Without aliases the Linux SPI bus numbers are assigned dynamically and
+can change with the carrier board or probe order. Add spi0 and spi1
+aliases so the bus numbers in sysfs and the spidev names match the
+SMARC interface numbering. This replaces the spi0 alias imx8mp.dtsi
+gives to flexspi, which is not used on Toradex SMARC iMX8MP.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8x-colibri: Add SPI alias
+
+The Colibri family pinout defines the SoM interfaces, SPI being the
+single SPI bus available to the carrier board, implemented by lpspi2
+on Colibri iMX8X.
+
+imx8qxp.dtsi numbers lpspi2 as spi2, so the Linux bus number in sysfs
+and the spidev name do not match the Colibri interface. Add a spi0
+alias in the SoM dtsi and delete the inherited spi2, so lpspi2 is
+bus 0 and carries a single alias.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-verdin: Add SPI alias
+
+The Verdin family pinout defines the SoM interfaces and their
+numbering, SPI_1 being the SPI bus available to the carrier board,
+implemented by lpspi6 on Verdin iMX95.
+
+Without an alias the Linux SPI bus number is assigned dynamically and
+can change with the carrier board or probe order. Add a spi0 alias so
+the bus number in sysfs and the spidev name follow the Verdin interface
+numbering, zero-based with SPI_1 being spi0.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-verdin: Add SPI alias
+
+The Verdin family pinout defines the SoM interfaces and their
+numbering, SPI_1 being the SPI bus available to the carrier board,
+implemented by ecspi1 on Verdin iMX8MP.
+
+Without an alias the Linux SPI bus number is assigned dynamically and
+can change with the carrier board or probe order. Add a spi0 alias so
+the bus number in sysfs and the spidev name follow the Verdin interface
+numbering, zero-based with SPI_1 being spi0. This replaces the spi0
+alias imx8mp.dtsi gives to flexspi, Verdin QSPI_1, which gets a
+dynamic bus number instead.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-verdin: Add SPI alias
+
+The Verdin family pinout defines the SoM interfaces and their
+numbering, SPI_1 being the SPI bus available to the carrier board,
+implemented by ecspi2 on Verdin iMX8MM.
+
+imx8mm.dtsi numbers ecspi2 as spi1, so the Linux bus number in sysfs
+and the spidev name do not match the Verdin interface. Add a spi0
+alias in the SoM dtsi and delete the inherited spi1, so ecspi2 is
+bus 0, zero-based with SPI_1 being spi0, and carries a single alias.
+ecspi3, internal to the SoM with the CAN controller and the TPM, keeps
+the spi2 alias inherited from the SoC.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+net: dsa: felix: fix NULL pointer dereference in felix_port_enable()
+
+DSA registers the user ports in dsa_tree_setup_ports() before it sets
+conduit->dsa_ptr in dsa_tree_setup_conduit(). On teardown, it clears
+conduit->dsa_ptr in dsa_tree_teardown_conduit() before
+dsa_tree_teardown_ports() removes the user ports. RTNL is not held
+across either pair of steps, so user space can open a user port while
+conduit->dsa_ptr is NULL.
+
+In NPI mode, felix_port_enable() calls felix_cpu_port_for_conduit().
+For a physical conduit, that function reads the CPU port index through
+conduit->dsa_ptr without checking for NULL. This caused an oops on an
+LS1028A RDB when systemd-networkd tried to open a user port while the
+switch was being probed again at runtime:
+
+  [  166.722423] Unable to handle kernel access to user memory outside uaccess routines at virtual address 0000000000000028
+  [  166.816908] Internal error: Oops: 0000000096000004 [#1]  SMP
+  [  166.961766] pc : felix_cpu_port_for_conduit.isra.0+0x90/0xb8 [mscc_felix_dsa_lib]
+  [  166.969289] lr : felix_port_enable+0x120/0x1a0 [mscc_felix_dsa_lib]
+
+The oops left RTNL locked. Later operations that waited for RTNL hung,
+and the board had to be power cycled.
+
+NPI mode uses one CPU port for the whole switch. Changing the conduit
+of a user port can move the NPI port to another CPU port, and the check
+in felix_port_enable() keeps user ports that still use the old CPU port
+down.
+
+For a physical conduit, compare dp->cpu_dp->index with the NPI port
+instead. DSA sets dp->cpu_dp before it registers the user port and
+clears it only after it removes the user port, so the check keeps
+working while conduit->dsa_ptr is NULL. As long as the physical
+conduit is set up, conduit->dsa_ptr and dp->cpu_dp point to the same
+CPU port, so the check gives the same result as before. LAG conduits
+keep using felix_cpu_port_for_conduit(), which does not read dsa_ptr
+for them.
+
+Fixes: eca70102cfb1 ("net: dsa: felix: add support for changing DSA master")
+Signed-off-by: Aristo Chen <aristo.chen@canonical.com>
+Reviewed-by: Vladimir Oltean <vladimir.oltean@nxp.com>
+Tested-by: Vladimir Oltean <vladimir.oltean@nxp.com>
+Link: https://patch.msgid.link/20261119100710.129379-1-aristo.chen@canonical.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+arm64: dts: imx95: Add support for Data Module i.MX95 eDM SBC
+
+Add support for Data Module i.MX95 eDM SBC board. This is an
+evaluation board for various custom display units. Currently
+supported are serial console, ethernet, eMMC, SD, SPI NOR,
+USB host and PCIe.
+
+Signed-off-by: Marek Vasut <marex@nabladev.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+dt-bindings: arm: fsl: Document Data Module i.MX95 eDM SBC
+
+Document Data Module i.MX95 eDM SBC board. This is an evaluation
+board for various custom display units. Currently supported are
+serial console, ethernet, eMMC, SD, SPI NOR, USB host and PCIe.
+
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Marek Vasut <marex@nabladev.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx94: Correct the lpuart9 clock
+
+The lpuart9 clock of i.MX94 was incorrectly set to the lpuart10 clock.
+Corrected to IMX94_CLK_LPUART9.
+
+Fixes: b0d011d4841b ("arm64: dts: freescale: Add basic dtsi for imx943")
+Signed-off-by: Joseph Linares <joseph.linares@nxp.com>
+Signed-off-by: Sherry Sun <sherry.sun@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx943-evk: enable NETC switch
+
+Enable the NETC switch on the i.MX943-EVK board. Configure swp0 and swp1
+ports for MII mode and swp2 for RGMII mode. Add the necessary clock
+assignments, PHY nodes and pinmux settings.
+
+Note that switch port 2 and enetc 0 share a parallel interface, and they
+cannot be enabled at the same time. Therefore, only switch port 2 is
+enabled in imx943-evk.dts.
+
+Signed-off-by: Wei Fang <wei.fang@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx94: add NETC switch node
+
+The NETC switch of i.MX94 has three user ports and one CPU port. The CPU
+port connects to an internal ENETC (enetc3) through the pseudo link. The
+"dsa,member" property is used to specify the switch index, which is
+reflected in the switch tag as an indication of the switch ID where the
+frame originated.
+
+Signed-off-by: Wei Fang <wei.fang@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: Move Variscite Ethernet LEDs to carrier boards
+
+The Ethernet LEDs are physically on the carrier boards, but the
+VAR-SOM-MX8MP, DART-MX91, VAR-SOM-MX93 and DART-MX95 module descriptions
+include their LED nodes. Other carriers therefore inherit LED definitions
+that may not match their wiring.
+
+Move the LED nodes to the Symphony and Sonata board descriptions through
+ethphy0 references, along with the LED binding includes where needed.
+Keep the existing LED properties unchanged.
+
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-verdin: Fix I2C pinctrl group comments
+
+The comments above the pinctrl_i2c2 and pinctrl_i2c3 groups are
+swapped: SODIMM 55/53 is Verdin I2C_2_DSI (i2c2) and SODIMM 95/93 is
+Verdin I2C_4_CSI (i2c3), as the controller nodes already state.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: lx2160a-nbxv3: fix the TCA9539 and 1588 line names
+
+Some gpio-line-names do not properly describe the board.
+
+The board CPU's RCW sets EC2_PMUX = 2, which gives two GPIO4 pads to
+the 1588 timer, so they are not GPIOs anymore. Name them using
+lx2160 function with the altfn: prefix this file uses for every pad
+muxed to another function:
+
+- GPIO4[14] (ball M3, EC2_TXD1) is TSEC_1588_CLK_OUT, the CPU's 1588
+  clock output to the DPLL's reference input.
+- GPIO4[23] (ball P1, EC2_RX_DV) is TSEC_1588_TRIG_IN1, the CPU's 1588
+  trigger input, driven by the DPLL's 1PPS.
+
+The board-ID TCA9539 is a read-only 8 bit register:
+ - P00..P07
+ - a test point
+ - P11..P17 are wired to GND
+There is no 16-bit board ID.
+
+Only the names are updated: the 1588 timer is already described by
+the CPU's dtsi then the CPU's RCW muxes those at CPU reset.
+
+Fixes: 565b6713a460 ("arm64: dts: freescale: add Nodebox v3 CPU Module")
+Signed-off-by: Vincent Jardin <vjardin@free.fr>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: Add chargebyte Charge Control Y
+
+This adds the support for chargebyte Charge Control Y, which is
+an Electrical Vehicle Supply Equipment (EVSE) for MCS (Megawatt
+Charging System) charging stations (according to IEC 61851-23-1).
+
+chargebyte Charge Control Y uses phyCORE-i.MX 93 ARM
+- NXP i.MX93 1.7 GHz
+- 1 GB DDR4 RAM
+- up to 8 GB eMMC
+- 2x 100 MBit/s Ethernet interfaces
+- 10BASE-T1S Ethernet for MCS communication
+- CAN interface
+- separate safety chip
+- TPM chip
+- power buffered RTC
+
+Co-developed-by: Martin Lukas <martin.lukas@chargebyte.com>
+Signed-off-by: Martin Lukas <martin.lukas@chargebyte.com>
+Co-developed-by: Michael Heimpold <michael.heimpold@chargebyte.com>
+Signed-off-by: Michael Heimpold <michael.heimpold@chargebyte.com>
+Signed-off-by: Stefan Wahren <wahrenst@gmx.net>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+dt-bindings: arm: fsl: Add chargebyte Charge Control Y
+
+Add device-tree bindings for chargebyte Charge Control Y board based on
+the PHYTEC phyCORE-i.MX93 SoM (System-on-Module).
+
+Signed-off-by: Stefan Wahren <wahrenst@gmx.net>
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-aquila-clover: Keep DP_PWR always enabled
+
+DP_PWR on the DisplayPort connector powers active DP cables and
+adapters, which do not work without it. Keep it always enabled, and mark
+it boot-on so that the firmware, e.g. U-Boot, enables it at boot,
+whether or not a display driver is available.
+
+Fixes: 3f519121e120 ("arm64: dts: freescale: imx95-aquila: Add Clover carrier board")
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Acked-by: Laurentiu Palcu <laurentiu.palcu@oss.nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-aquila-dev: Keep DP_PWR always enabled
+
+DP_PWR on the DisplayPort connector powers active DP cables and
+adapters, which do not work without it. Keep it always enabled, and mark
+it boot-on so that the firmware, e.g. U-Boot, enables it at boot,
+whether or not a display driver is available.
+
+Fixes: d5c082ba23db ("arm64: dts: freescale: add Aquila iMX95 support")
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Acked-by: Laurentiu Palcu <laurentiu.palcu@oss.nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-phyboard-pollux: update gpio-line-names
+
+Update gpio-line-names. Add missing and remove unused. Also add GPIOs
+used by peb-av-10 and peb-wlbt-05 overlays.
+
+Signed-off-by: Benjamin Hahn <B.Hahn@phytec.de>
+Signed-off-by: Jan Remmet <j.remmet@phytec.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-phyboard-pollux: fix i2c3 gpios
+
+sda-gpios and scl-gpios were swapped.
+scl is GPIO5 18 and sda is GPIO5 19. Assign the correct GPIOs.
+
+Signed-off-by: Yannic Moog <y.moog@phytec.de>
+Signed-off-by: Jan Remmet <j.remmet@phytec.de>
+Fixes: 18c783cf09aa ("arm64: dts: imx8mp-phyboard-pollux: Enable i2c3")
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-11x11-frdm: add HDMI support
+
+The FRDM i.MX93 board has HDMI output display path:
+
+  LCDIF -> LDB (LVDS channel 0) -> IT6263 -> type-A HDMI connector
+
+The product schematic shows that the reset line is on the PCAL6524 GPIO
+expander port 2 pin 5 (which gpio-pca953x regards as offset 21), all of
+the 3.3V supplies come from PMIC BUCK4, and all of the 1.8V supplies
+from BUCK5.
+
+Describe the bridge and the connector, link it to the LDB and enable
+the LCDIF, LDB and media block control.
+
+PLL and LCDIF clocks are initially set to support a fixed 74.25 MHz
+pixel clock, which supports some common HDMI resolutions, similar to
+the imx8mp.dtsi setup with its HDMI overlays. In future, we could allow
+for dynamic PLL adjustment based on selected display mode, however this
+first needs clock framework improvements to support coordination of
+sibling clocks from different drivers.
+
+Signed-off-by: Daniel Drake <ddrake@baylibre.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mn-bsh-smm-s2/pro: Increase backlight PWM frequency
+
+Increase the backlight PWM frequency to 2 kHz to reduce the risk of
+backlight flicker.
+
+Signed-off-by: Jihu Si <Jihu.SI@cn.bosch.com>
+Signed-off-by: Kaiwen Zhang <kaiwen.zhang@cn.bosch.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mn-bsh-smm-s2/pro: Adjust CPU thermal trip points
+
+Hardware thermal qualification of the BSH SMM S2/pro board shows that
+the existing CPU thermal trip points trigger throttling too early
+during peak operation.
+
+Raise the passive trip temperature from 85 to 101 degrees Celsius
+and its hysteresis from 2 to 9 degrees Celsius. Raise the critical
+trip temperature from 95 to 107 degrees Celsius to match the
+qualified thermal limits.
+
+Signed-off-by: HaoNing Cheng <Haoning.CHENG@cn.bosch.com>
+Signed-off-by: Kaiwen Zhang <kaiwen.zhang@cn.bosch.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx94: add clocks for gpio controller
+
+Per reference mannual:
+GPIO receives a single clock, which is used for register access and
+synchronization with external pin inputs. So add the gpio clock entry.
+
+Fixes: b0d011d4841b ("arm64: dts: freescale: Add basic dtsi for imx943")
+Signed-off-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx952: fix gpio clocks
+
+Per reference mannual:
+GPIO receives a single clock, which is used for register access and
+synchronization with external pin inputs. So drop the 'port' clock.
+
+Fixes: b516a4dd6a1f ("arm64: dts: freescale: Add initial device tree for i.MX952")
+Signed-off-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95: fix gpio clocks
+
+Per reference mannual [1], 69.3.5 Clocking:
+GPIO receives a single clock, which is used for register access and
+synchronization with external pin inputs. So drop the 'port' clock.
+
+[1] https://www.nxp.com/docs/en/reference-manual/IMX95RM.pdf
+
+Fixes: 5e3cbb8e4256 ("arm64: dts: freescale: add i.MX95 basic dtsi")
+Signed-off-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93: fix gpio clocks
+
+Per reference mannual [1], 28.3.5 Clocking:
+GPIO receives a single clock, which is used for register access and
+synchronization with external pin inputs. So drop the 'port' clock.
+
+[1] https://www.nxp.com/docs/en/reference-manual/IMX93RM.pdf
+
+Fixes: e41ba6957139 ("arm64: dts: imx93: add gpio clk")
+Signed-off-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8ulp: fix gpio clocks
+
+IMX8ULP_CLK_PCTL[E,F] clocks are actually clocks for PAD digital fiter,
+not for GPIO. And per Reference mannual[1], 26.3.5 Clocking:
+The GPIO module receives a single clock, which is used for register
+access and synchronize external pin inputs.
+
+So only drop the 'port' clock.
+
+[1] https://www.nxp.com/docs/en/reference-manual/IMX8ULPRM.pdf
+
+Signed-off-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+Revert "arm64: dts: imx8qm-tqma8qm-mba8x: Disable Cortex-A72 cluster"
+
+The ERR050104 cache coherency workaround for i.MX8QM/8QP has been
+merged upstream (d44e08dab27d). The workaround addresses the incorrect
+wiring of upper address bits in the A53 subsystem that corrupts TLBI
+and IC maintenance operations between A53 and A72 clusters.
+
+With the software workaround in place, the DT-level workaround applied
+by commit 5d20f1ccb339 ("arm64: dts: imx8qm-tqma8qm-mba8x: Disable
+Cortex-A72 cluster") is no longer needed.
+
+This reverts commit 5d20f1ccb339.
+
+Reviewed-by: Alexander Stein <alexander.stein@ew.tq-group.com>
+Signed-off-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8qm-mek: Re-enable A72 cluster after ERR050104 workaround
+
+The ERR050104 cache coherency workaround for i.MX8QM/8QP has been
+merged upstream (d44e08dab27d). The workaround addresses the incorrect
+wiring of upper address bits in the A53 subsystem that corrupts TLBI and
+IC maintenance operations between A53 and A72 clusters.
+
+Previously the A72 CPUs (cpu@100, cpu@101), the cpu-map, and the
+cpu1-thermal zone were removed from the MEK board DT to avoid incorrect
+cross-cluster coherency maintenance. With the software workaround in
+place, restore all deleted nodes and add A72_0/A72_1 to the PMIC thermal
+cooling-device map so both clusters are properly managed.
+
+Signed-off-by: Peng Fan <peng.fan@nxp.com>
+Reviewed-by: Alexander Stein <alexander.stein@ew.tq-group.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx952-frdm: support AONMIX MQS
+
+Add support for AONMIX MQS (i.e. MQS1).
+
+Signed-off-by: Shengjiu Wang <shengjiu.wang@nxp.com>
+Reviewed-by: Daniel Baluta <daniel.baluta@nxp.com>
+Reviewed-by: Chancel Liu <chancel.liu@gmail.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-verdin: Add Cortex-M7 remoteproc
+
+Describe the Cortex-M7 remote processor available on the Verdin iMX8M
+Plus SoM.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx91: add U-Boot bootph properties
+
+Add bootph-pre-ram, bootph-some-ram and bootph-all properties needed by
+U-Boot for early boot DT processing.
+
+Place the properties in the Linux DT sources so they can be consumed
+directly by U-Boot when generating its device tree. SoC-level nodes are
+updated in imx91_93_common.dtsi, while board-specific nodes are updated
+in imx91-9x9-qsb.dts.
+
+The properties match the current requirements of the i.MX91 9x9 QSB
+platform and include the clocks, bus, GPIO, mailbox, USDHC, LPI2C, UART,
+PMIC and related pinctrl nodes used during early boot.
+
+Signed-off-by: Alice Guo <alice.guo@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx952: Add GPIO5 lines 18 to 20
+
+Add missing GPIO5 lines, GPIO_IO38, GPIO_IO39 and GPIO_IO40 are
+GPIO-only pads fixed to GPIO5[18:20], their SW_MUX_CTL registers have no
+MUX_MODE field (IMX952RM Rev.1, 2026-07-08, sections 33.3.2.44-46 and
+33.3.2.184-186).
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-navq: add USB1/USB2 nodes
+
+Add and enable the DT nodes for USB1 and USB2.
+
+Signed-off-by: Laurentiu Mihalcea <laurentiu.mihalcea@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-aquila: mark +V1.2_DP as boot-on
+
+Mark the +V1.2_DP regulator as boot-on, matching the hardware: the
+CTRL_DP_BRIDGE_EN enable line of this supply of the SN65DSI86 DSI-to-DP
+bridge is pulled up on the module, so the supply is on by default,
+before any software runs.
+
+Without it the regulator is briefly switched off and on again during
+the board start-up, potentially disrupting I2C transactions on the bus
+where the SN65DSI86 is connected.
+
+Fixes: d5c082ba23db ("arm64: dts: freescale: add Aquila iMX95 support")
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Reviewed-by: Daniel Baluta <daniel.baluta@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-var-dart-sonata: Fix PCIe PHY init
+
+The PCIe PHY times out during initialization on the DART-MX8M Mini
+with the Sonata carrier, preventing PCIe device enumeration.
+
+Add fsl,clkreq-unsupported to configure the PHY for operation without
+CLKREQ# support. This makes the PHY driver clear AUX_EN_OVERRIDE,
+allowing PHY initialization to complete.
+
+Fixes: 770aba46ea0f ("arm64: dts: imx8mm-var-dart: Add support for Variscite Sonata board")
+Co-developed-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+ALSA: usb-audio: Don't queue playback URBs after stop
+
+Although we've tried to address the corrupted ready_list for the
+playback URBs due to the concurrent start/stop of streams, there seems
+still a slight race: namely, in snd_complete_urb(), the driver checks
+the EP check via ep_state_running() and process
+push_back_to_ready_list() only when the EP isn't stopped.  But since
+the EP state change can still happen between the EP state check and
+push_back_to_ready_list(), push_back_to_ready_list() may queue the
+URBs unexpectedly even after the EP gets stopped.  This may result in
+a list corruption when the stream is restarted.
+
+The addition to the list itself is properly protected by a lock, so as
+a stop-gap, just add the EP state check again before actually adding
+to the list.
+
+In a long-term, we should reorganize the code to cover the EP state
+changes more consistently, but this should suffice for the particular
+race, at least.
+
+Reported-by: Miloslav Brada <email@miloslavbrada.cz>
+Closes: https://lore.kernel.org/awZs88beIhMcOchv@genesis.transkript.cz
+Cc: <stable@vger.kernel.org>
+Link: https://patch.msgid.link/20261125141057.2094719-1-tiwai@suse.de
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+arm64: dts: imx8mm-var-dart-sonata: Fix TPM reset polarity
+
+The reset input of the ST33KTPM on the Sonata carrier is active low,
+but its reset-gpios property is declared GPIO_ACTIVE_HIGH. This
+reverses the asserted and deasserted levels of the reset signal.
+
+Use GPIO_ACTIVE_LOW to describe the reset polarity correctly. This
+fixes the TPM not responding on I2C and the resulting absence of
+/dev/tpm0.
+
+Fixes: 770aba46ea0f ("arm64: dts: imx8mm-var-dart: Add support for Variscite Sonata board")
+Co-developed-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Reviewed-by: Daniel Baluta <daniel.baluta@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-19x19-frdm-pro: Move PCIe PERST# and vpcie supply to Root Port nodes
+
+Describing the PCIe PERST# and vpcie supply properties under the Host
+Bridge node is now deprecated. Add the PERST# (reset-gpios) and the
+power regulator (vpcie3v3-supply) in the pcie0_port0 and pcie1_port0
+root port node.
+
+Since i.MX95 is the new platform that under development phase, it should
+be fine to simply move the PERST# and power supply properties.
+
+Signed-off-by: Sherry Sun <sherry.sun@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp: Move board Root Port children under &pcie0_port0
+
+Commit 396fbe9a028d ("arm64: dts: imx8mp: Add Root Port node and PERST
+property") added a Root Port node pcie@0 to the SoC level host bridge.
+However, some boards already described the Root Port with a different
+node name:
+  imx8mp-venice-gw72xx/gw73xx/gw82xx.dtsi: pcie@0,0
+  imx8mp-hummingboard-pulse.dts:           root@0,0
+
+Both nodes now share devfn 0 under the same host bridge.
+of_pci_find_child_device() returns the first match, which is the SoC
+pcie@0 node, so the board level Root Port node and all of its children
+become stale. Also, for the Gateworks boards, since both nodes have
+device_type = "pci", pci_host_common_parse_ports() registers two Root
+Ports for the same port.
+
+Fix this by moving the children of the board level Root Port nodes
+under &pcie0_port0 and dropping the duplicated board level Root Port
+nodes.
+
+The moved nodes are now located on the secondary bus of the Root Port
+(bus 1), so update their reg bus number and unit addresses accordingly
+to keep dtc pci_device_reg/pci_device_bus_num checks happy. Only the
+devfn is used to match the PCI device to its DT node, so this does not
+change the matching.
+
+Fixes: 396fbe9a028d ("arm64: dts: imx8mp: Add Root Port node and PERST property")
+Reported-by: Ahmad Fatoum <a.fatoum@pengutronix.de>
+Closes: https://lore.kernel.org/all/171421fb-d0a6-4e3f-b2dc-226e9c548972@pengutronix.de/
+Signed-off-by: Sherry Sun <sherry.sun@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-venice: Move board Root Port children under &pcie0_port0
+
+Commit 37f53f50b36f ("arm64: dts: imx8mm: Add Root Port node and PERST
+property") added a Root Port node pcie@0 to the SoC level host bridge.
+However, the Gateworks imx8mm-venice boards already described the Root
+Port as pcie@0,0 in the board DT.
+
+Both nodes now share devfn 0 under the same host bridge.
+of_pci_find_child_device() returns the first match, which is the SoC
+pcie@0 node, so the board level Root Port node and all of its children
+become stale. Also, since both nodes have device_type = "pci",
+pci_host_common_parse_ports() registers two Root Ports for the same
+port.
+
+Fix this by moving the children of the board level Root Port node under
+&pcie0_port0 and dropping the duplicated board level Root Port node.
+
+The moved nodes are now located on the secondary bus of the Root Port
+(bus 1), so update their reg bus number and unit addresses accordingly
+to keep dtc pci_device_reg/pci_device_bus_num checks happy. Only the
+devfn is used to match the PCI device to its DT node, so this does not
+change the matching.
+
+Fixes: 37f53f50b36f ("arm64: dts: imx8mm: Add Root Port node and PERST property")
+Reported-by: Ahmad Fatoum <a.fatoum@pengutronix.de>
+Closes: https://lore.kernel.org/all/171421fb-d0a6-4e3f-b2dc-226e9c548972@pengutronix.de/
+Signed-off-by: Sherry Sun <sherry.sun@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx9{1,3}-lino: Add NAU8822 Bridge Tied Load
+
+Combine the shared NAU8822 Bridge Tied Load (BTL) overlay with the Lino
+iMX91 and Lino iMX93 Development Board device trees to provide
+ready-to-use DTBs.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-verdin: Add NAU8822 Bridge Tied Load
+
+Combine the shared NAU8822 Bridge Tied Load (BTL) overlay with the
+Verdin iMX95 Development Board device tree to provide a ready-to-use
+DTB.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8-apalis: Add NAU8822 Bridge Tied Load
+
+The NAU8822 on the Apalis Evaluation Board V1.2 is labelled nau8822_1a,
+like on the Verdin Development Board, and can use the same Bridge Tied
+Load (BTL) overlay.
+
+Combine the overlay with the Apalis iMX8QM V1.1 on Evaluation Board
+V1.2 device tree to provide a ready-to-use DTB, and mention the board in
+the overlay description. The overlay supports both Apalis iMX8QM and
+iMX8QP modules.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-verdin: Add NAU8822 Bridge Tied Load
+
+Combine the shared NAU8822 Bridge Tied Load (BTL) overlay with the
+Verdin iMX8M Plus Development Board device tree to provide a
+ready-to-use DTB.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-verdin: Share the NAU8822 BTL overlay
+
+The NAU8822 audio codec on the Verdin Development Board can combine its
+two loudspeaker outputs into a Bridge Tied Load output. Selecting this
+mode only sets a property on the codec node, labelled nau8822_1a
+independent of the module.
+
+Rename the Verdin iMX8M Mini overlay to imx-tdx-nau8822-btl.dtso so the
+same overlay can be used with other modules on the board. The combined
+Verdin iMX8M Mini DTB keeps its name.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-toradex-smarc: Add Cortex-M7 SER0 overlay
+
+SMARC SER0 can be assigned to Cortex-M7 firmware. Label it uart_mcu so
+the shared imx-tdx-uart-mcu overlay can reserve it, and combine the
+overlay with the Toradex SMARC iMX95 Development Board device tree to
+provide a ready-to-use DTB. On the Development Board this removes the
+Linux RS485 port on SER0, while the console on SER1 (LPUART1) remains
+available. Firmware must configure the UART and its pads for the
+intended MCU application.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-aquila: Add Cortex-M7 UART_4 overlay
+
+Aquila UART_4 can be assigned to Cortex-M7 firmware. Label it uart_mcu
+so the shared imx-tdx-uart-mcu overlay can reserve it, and combine the
+overlay with the Aquila iMX95 Development Board device tree to provide
+a ready-to-use DTB. Firmware must configure the UART and its pads for
+the intended MCU application.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-verdin: Add Cortex-M7 UART_4 overlay
+
+Verdin UART_4 can be assigned to Cortex-M7 firmware. Label it uart_mcu
+so the shared imx-tdx-uart-mcu overlay can reserve it, and combine the
+overlay with the Verdin iMX95 Development Board device tree to provide
+a ready-to-use DTB for the WiFi SoM variant. Firmware must configure
+the UART and its pads for the intended MCU application.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+ALSA: oss: Fix deadlock at unregistering (again)
+
+The recent code refactoring using guard() re-introduced a potential
+deadlock at unregistering OSS device that had been fixed onceby the
+commit 97d917879d7f ("ALSA: oss: Fix potential deadlock at
+unregistration").  The unregister_sound_special() call must be done
+outside the sound_oss_mutex.
+
+Fix the regression by changing guard() with scoped_guard() to limit
+the range.
+
+Fixes: 742ecf3ce1ac ("ALSA: core: Use guard() for locking")
+Cc: <stable@vger.kernel.org>
+Link: https://patch.msgid.link/20261125135453.2088984-1-tiwai@suse.de
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+arm64: dts: imx8mp-verdin: Add Cortex-M7 UART_4 overlay
+
+Verdin UART_4 can be assigned to Cortex-M7 firmware. Label it uart_mcu
+so the shared imx-tdx-uart-mcu overlay can reserve it, and combine the
+overlay with the Verdin iMX8M Plus Development Board device tree to
+provide a ready-to-use DTB for the non-WiFi SoM variant. UART_4 carries
+Bluetooth on WiFi SoMs.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-verdin: Share the UART_4 MCU overlay
+
+Verdin UART_4 is the UART the module assigns to the Cortex-M4F core.
+Other Toradex modules also assign one UART to their Cortex-M core, such
+as Verdin and Aquila UART_4 and SMARC SER0 on i.MX95, but on a different
+UART instance, so an overlay naming the instance cannot be shared.
+
+Label the UART uart_mcu in the module device tree and turn the Verdin
+iMX8M Mini overlay into imx-tdx-uart-mcu.dtso, which reserves the
+labelled UART. The combined Verdin iMX8M Mini DTB keeps its name.
+
+Signed-off-by: Ernest Van Hoecke <ernest.vanhoecke@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-19x19-frdm-pro: add boot phase properties
+
+Add boot phase properties to essential resources during boot phase.
+
+FRDM-IMX95-PRO need UART, SD-Card, eMMC access during boot process.
+
+Signed-off-by: Joseph Guo <qijian.guo@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-var-som-symphony: Mark I2C recovery GPIOs as open drain
+
+Mark the SCL and SDA GPIOs used for LPI2C1 and LPI2C5 bus recovery
+as open drain to match the I2C bus requirements.
+This also avoids the warning emitted when the I2C core enforces
+open-drain operation on SCL.
+
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Reviewed-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-var-som: Mark I2C recovery GPIOs as open drain
+
+Mark the SCL and SDA GPIOs used for LPI2C3 bus recovery as open drain to
+match the I2C bus requirements.
+This also avoids the warning emitted when the I2C core enforces
+open-drain operation on SCL.
+
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Reviewed-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx91-var-som-symphony: Mark I2C recovery GPIOs as open drain
+
+Mark the SCL and SDA GPIOs used for LPI2C1 bus recovery as open drain to
+match the I2C bus requirements.
+This also avoids the warning emitted when the I2C core enforces
+open-drain operation on SCL.
+
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Reviewed-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx91-var-som: Mark I2C recovery GPIOs as open drain
+
+Mark the SCL and SDA GPIOs used for LPI2C3 bus recovery as open drain to
+match the I2C bus requirements.
+This also avoids the warning emitted when the I2C core enforces
+open-drain operation on SCL.
+
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Reviewed-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mn-evk: Pass GPIO_OPEN_DRAIN flag on i2c3 GPIOs
+
+scl-gpios and sda-gpios need GPIO_OPEN_DRAIN flag, otherwise the
+following run-time warning is seen:
+
+gpio-146 (scl): enforced open drain please flag it properly in DT/ACPI DSDT/board file
+
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Acked-by: Peng Fan <peng.fan@nxp.com>
+Reviewed-by: Peng Fan <peng.fan@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: colibri-imx8x-aster: Enable I2C bus
+
+The Colibri standard I2C bus (SODIMM 194/196) is available on the Aster
+carrier board on the 40-pin extension header X20, the Arduino UNO header
+X18 and the capacitive touch connector X3, with pull-ups on the carrier.
+
+Enable the bus to allow userspace access to I2C devices connected
+through this interface.
+
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-imx91-toradex-osm-dev: Remove ETH_A PHY interrupt
+
+The OSM Development Board is shared across OSM modules. GPIO_A7 is a
+boot strap on the OSM iMX95 module, and the pull-up on the carrier board
+Ethernet PHY interrupt line connected to it breaks the reset sequence.
+
+On the OSM Development Board the PHY interrupt line reaches GPIO_A7
+through a jumper. Boards are shipped with this jumper removed to avoid
+the strap conflict, with no change to the board revision, and GPIO_A7
+is available in the jumper area for general-purpose use. A future board
+revision might drop the PHY interrupt connection from the schematics
+altogether.
+
+Update the OSM iMX93 and iMX91 Device Trees accordingly. Switch the PHY
+to polling and move the GPIO_A7 pinctrl configuration to the GPIO
+controller. Polling works regardless of whether the jumper is fitted, so
+this is transparent across existing and future board revisions.
+
+Fixes: e8a8c86875f4 ("arm64: dts: freescale: Add Toradex OSM iMX93")
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-toradex-osm-dev: Remove ETH_A PHY interrupt
+
+GPIO_A7 is a boot strap on the OSM iMX95 module. The pull-up on the OSM
+Development Board Ethernet PHY interrupt line causes the module to enter
+USB loader mode instead of booting normally when the reset button is
+held for more than 0.5 seconds.
+
+On the OSM Development Board the PHY interrupt line reaches GPIO_A7
+through a jumper. Boards are shipped with this jumper removed to avoid
+the strap conflict, with no change to the board revision, and GPIO_A7
+is available in the jumper area for general-purpose use. A future board
+revision might drop the PHY interrupt connection from the schematics
+altogether.
+
+Switch the PHY to polling and move the GPIO_A7 pinctrl configuration to
+the GPIO controller. Polling works regardless of whether the jumper is
+fitted, so this is transparent across existing and future board
+revisions.
+
+Fixes: 39be5a7e3ecc ("arm64: dts: freescale: Add Toradex OSM iMX95")
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-var-som: Enable WM8904 DMIC input
+
+The digital microphone data line is connected to the WM8904 IN1L pin,
+but this connection is not described in the device tree.
+
+Configure IN1L as DMICDAT1 to enable the digital microphone capture
+path.
+
+Co-developed-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-var-dart: Enable WM8904 DMIC input
+
+The digital microphone data line is connected to the WM8904 IN1L pin,
+but this connection is not described in the device tree.
+
+Configure IN1L as DMICDAT1 to enable the digital microphone capture
+path.
+
+Co-developed-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-kontron: Fix GPIO labels according to OSM spec
+
+The OSM specification provides generic names for all pads. Fix the
+GPIO labels to use the correct pad names in order to align the
+labels with the spec and with other OSM module devicetrees.
+
+Fixes: 2b52fd6035b7 ("arm64: dts: Add support for Kontron i.MX93 OSM-S SoM and BL carrier board")
+Signed-off-by: Frieder Schrempf <frieder.schrempf@kontron.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-kontron: Fix UART RTS/CTS pad names
+
+On i.MX93 the LPUART RTS_B signal is an output and CTS_B is an input,
+so they connect directly to the OSM-S UART_x_RTS and UART_x_CTS pads.
+The naming used for the Gpio labels and pinmux comments was carried
+over from i.MX8M, where the UART RTS/CTS signals have the opposite
+direction.
+
+Fix the naming to match the hardware:
+
+  GPIO_IO06 (LPUART6_CTS_B) -> UART_B_CTS
+  GPIO_IO07 (LPUART6_RTS_B) -> UART_B_RTS
+  GPIO_IO10 (LPUART7_CTS_B) -> UART_A_CTS
+  GPIO_IO11 (LPUART7_RTS_B) -> UART_A_RTS
+
+Fixes: 2b52fd6035b7 ("arm64: dts: Add support for Kontron i.MX93 OSM-S SoM and BL carrier board")
+Signed-off-by: Frieder Schrempf <frieder.schrempf@kontron.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-kontron: Fix ETH_B_TXD GPIO labels
+
+The labels for the ETH_B transmit data pads are off by one.
+ENET1_TD3..TD0 map to GPIO4_IO02..05, which are the OSM-S pads
+ETH_B_TXD3..TXD0. There is no ETH_B_TXD4 pad. Fix the labels.
+
+Fixes: 2b52fd6035b7 ("arm64: dts: Add support for Kontron i.MX93 OSM-S SoM and BL carrier board")
+Signed-off-by: Frieder Schrempf <frieder.schrempf@kontron.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-kontron: Fix GPIO label for PCIe_SM_ALERT#
+
+The OSM specification provides generic names for all pads. Fix the
+GPIO label for PCIe_SM_ALERT# to use the correct pad name in order
+to align the label with the spec and with other OSM module
+devicetrees.
+
+Also fix the label in the BL board devicetree that overrides the GPIO
+labels of the SoM.
+
+Fixes: 6f5e6d7306c0 ("arm64: dts: imx8mm-kontron: Refactor devicetree for OSM-S module and board")
+Signed-off-by: Eberhard Stoll <eberhard.stoll@kontron.de>
+Signed-off-by: Frieder Schrempf <frieder.schrempf@kontron.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-kontron: Fix wrong label for SPI_A_SDI_(IO0) pad
+
+The OSM-S pad SPI_A_SDI_(IO0) is incorrectly named as SPI_A_SCK.
+Therefore SPI_A_SDI(IO0) is missing and the label SPI_A_SCK is
+duplicated. Fix this.
+
+Fixes: 6f5e6d7306c0 ("arm64: dts: imx8mm-kontron: Refactor devicetree for OSM-S module and board")
+Signed-off-by: Eberhard Stoll <eberhard.stoll@kontron.de>
+Signed-off-by: Frieder Schrempf <frieder.schrempf@kontron.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-kontron: Remove obsolete VDD_CARRIER regulator
+
+For early prototypes, the CARRIER_PWR_EN signal was controlled
+by software. Now, for the regular revisions, this signal is
+controlled by hardware. The corresponding pad is now available as
+GPIO_C_1. Reflect these changes in the devicetree.
+
+Also update the GPIO label in the BL board devicetree and drop the
+CARRIER_PWR_EN label from the SMARC module devicetree.
+
+Fixes: 946ab10e3f40 ("arm64: dts: Add support for Kontron OSM-S i.MX8MP SoM and BL carrier board")
+Signed-off-by: Eberhard Stoll <eberhard.stoll@kontron.de>
+Signed-off-by: Frieder Schrempf <frieder.schrempf@kontron.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-kontron: Fix GPIO labels according to OSM spec
+
+The OSM specification provides generic names for all pads. Fix the
+GPIO labels to use the correct pad names in order to align the
+labels with the spec and with other OSM module devicetrees.
+
+Also align the labels in the BL and SMARC board devicetrees that
+override the GPIO labels of the SoM.
+
+Fixes: 946ab10e3f40 ("arm64: dts: Add support for Kontron OSM-S i.MX8MP SoM and BL carrier board")
+Signed-off-by: Eberhard Stoll <eberhard.stoll@kontron.de>
+Signed-off-by: Frieder Schrempf <frieder.schrempf@kontron.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-kontron: Fix GPIO for DL panel standby signal
+
+On the BL carrier board the panel standby signal of the DL display is
+connected to the OSM-S pad GPIO_A_7. On the i.MX8MP OSM-S module this
+pad is NAND_CE0_B/GPIO3_IO01. Due to an incorrect pad mapping, the
+overlay uses SAI3_RXFS/GPIO4_IO28 instead, which is the I2S_B_DATA_IN
+pad.
+
+Use the correct GPIO for the panel standby hog. GPIO_A_7 is already
+muxed as GPIO by the SoM devicetree, so drop the extra pinctrl group.
+
+Fixes: 946ab10e3f40 ("arm64: dts: Add support for Kontron OSM-S i.MX8MP SoM and BL carrier board")
+Signed-off-by: Frieder Schrempf <frieder.schrempf@kontron.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mp-kontron: Fix GPIO label assignments
+
+The OSM-S pad names GPIO_A_7, UART_B_RX, I2S_LRCLK and PCIe_CLKREQ
+are incorrectly assigned. The labels I2S_B_DATA_IN and I2S_B_DATA_OUT
+are missing and SPI_A_WP/SPI_A_HOLD are unconnected. Fix the labels.
+
+The BL and SMARC board devicetrees override the GPIO labels of the SoM
+and inherited the incorrect assignments. Fix them accordingly.
+
+Fixes: 946ab10e3f40 ("arm64: dts: Add support for Kontron OSM-S i.MX8MP SoM and BL carrier board")
+Signed-off-by: Eberhard Stoll <eberhard.stoll@kontron.de>
+Signed-off-by: Frieder Schrempf <frieder.schrempf@kontron.de>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-var-som: fix touchscreen IRQ trigger
+
+The touchscreen interrupt is configured as level-high, causing a
+pending wakeup that prevents Symphony from entering suspend.
+
+Change the interrupt to falling-edge so the board can suspend
+with touchscreen wakeup enabled.
+
+Fixes: 5f67317bd967 ("arm64: dts: imx8mm: correct interrupt flags")
+Co-developed-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx8mm-var-som: Use the official product names in model strings
+
+Replace VAR-SOM-MX8MM with the official VAR-SOM-MX8M-MINI product
+name and identify the carrier as Symphony-Board.
+
+This aligns the model strings exposed to userspace with the product
+names used in Variscite documentation.
+
+Co-developed-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Luan Rafael Carneiro <luan.r@variscite.com>
+Signed-off-by: Stefano Radaelli <stefano.r@variscite.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx93-imx91-toradex-osm-dev: Fix USB_A source PDO to 900 mA
+
+Correct USB_A source PDO from 3A to 900mA.
+
+The USB_A Type-C port on the Toradex OSM development board can source
+only 900 mA on VBUS, but the connector advertises a 5V / 3A fixed PDO.
+
+Fixes: e8a8c86875f4 ("arm64: dts: freescale: Add Toradex OSM iMX93")
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-toradex-osm-dev: Fix USB_A source PDO to 900 mA
+
+Correct USB_A source PDO from 3A to 900mA.
+
+The USB_A Type-C port on the Toradex OSM development board can source
+only 900 mA on VBUS, but the connector advertises a 5V / 3A fixed PDO.
+
+Fixes: 39be5a7e3ecc ("arm64: dts: freescale: Add Toradex OSM iMX95")
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx9(1|3)-tqma*-mba9(1|3)xxca: remove pullup from CAN pins
+
+Board has external PU, so internal PU are not needed.
+
+Fixes: e71db39f0c7c ("arm64: dts: freescale: add initial device tree for TQMa91xx/MBa91xxCA")
+Signed-off-by: Markus Niebel <Markus.Niebel@ew.tq-group.com>
+Signed-off-by: Alexander Stein <alexander.stein@ew.tq-group.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-aquila: fix vdev buffer reserved memory node name
+
+The imx_rproc driver uses node names to identify reserved memory regions.
+It checks for "vdev0buffer" to skip mapping and "vdev" prefix to filter
+vdev regions.
+
+Rename the reserved memory nodes to use the expected names so the driver
+can correctly identify and handle each region.
+
+Same as commit 5cae743b988d ("arm64: dts: imx95-15x15-frdm: fix reserved
+memory node names for remoteproc").
+
+Fixes: d5c082ba23db ("arm64: dts: freescale: add Aquila iMX95 support")
+Cc: stable@vger.kernel.org
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-toradex-smarc: fix vdev buffer reserved memory node name
+
+The imx_rproc driver uses node names to identify reserved memory regions.
+It checks for "vdev0buffer" to skip mapping and "vdev" prefix to filter
+vdev regions.
+
+Rename the reserved memory nodes to use the expected names so the driver
+can correctly identify and handle each region.
+
+Same as commit 5cae743b988d ("arm64: dts: imx95-15x15-frdm: fix reserved
+memory node names for remoteproc").
+
+Fixes: 6b7a9871e171 ("arm64: dts: freescale: imx95-toradex-smarc: Support Cortex M7")
+Cc: stable@vger.kernel.org
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-verdin: fix vdev buffer reserved memory node name
+
+The imx_rproc driver uses node names to identify reserved memory regions.
+It checks for "vdev0buffer" to skip mapping and "vdev" prefix to filter
+vdev regions.
+
+Rename the reserved memory nodes to use the expected names so the driver
+can correctly identify and handle each region.
+
+Same as commit 5cae743b988d ("arm64: dts: imx95-15x15-frdm: fix reserved
+memory node names for remoteproc").
+
+Fixes: 676d7ce22f00 ("arm64: dts: freescale: Add Verdin iMX95 support")
+Cc: stable@vger.kernel.org
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-aquila: fix i3c2 pinctrl group node name
+
+The pinctrl group node for I3C2 is named "i3c2cgrp", with a stray "c".
+Rename it to "i3c2grp" to match the label and the usual naming convention.
+
+Fixes: d5c082ba23db ("arm64: dts: freescale: add Aquila iMX95 support")
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+net: wangxun: access queue counts consistently
+
+Queue-vector teardown clears wx->num_tx_queues and
+wx->num_rx_queues while the netdev can remain registered. Lockless
+readers may use these counts as ring-array loop bounds while teardown
+is clearing the ring slots. wx_xmit_frame() also uses the Tx count to
+select a ring and must not divide by zero during teardown.
+
+Use READ_ONCE() to take a single count snapshot in the lockless readers,
+and use WRITE_ONCE() for queue-count updates during scheme setup,
+teardown, and allocation-error handling, including the VF queue setup
+callbacks. Keep the existing NULL checks so a reader that observed an
+old non-zero count can safely skip ring slots that have since been
+cleared. wx_xmit_frame() retains its zero-count guard before
+queue-index modulo.
+
+Fixes: 3f703186113f ("net: libwx: Add irq flow functions")
+Signed-off-by: Mengyuan Lou <mengyuanlou@net-swift.com>
+Reviewed-by: Simon Horman <horms@kernel.org>
+Link: https://patch.msgid.link/20261118081329.39551-3-mengyuanlou@net-swift.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+net: wangxun: protect ring accesses with RCU
+
+In the Wangxun driver family, ring pointers in wx->rx_ring[] and
+wx->tx_ring[] can be published, cleared, or replaced during interrupt
+scheme teardown, channel reconfiguration (e.g. via ethtool -L), or TC
+setup.
+
+Various lockless readers, including stats gathering, PTP watchdogs,
+and flow control checks, access per-queue ring structures without
+formal RCU annotations. Although q_vector memory lifetime is managed
+via kfree_rcu(), the ring array accesses themselves lack explicit RCU
+dereference semantics and barriers.
+
+Annotate the ring arrays and convert their readers and writers to RCU
+primitives. Move the queue-to-register index calculation from the
+post-allocation wx_cache_ring_rss()/wx_cache_ring_vmdq() pass into per-ring
+allocation via wx_get_reg_idx(). Initialize each ring's reg_idx before
+publishing its pointer so lockless readers cannot observe an uninitialized
+value.
+Use rtnl_dereference() in control paths protected by RTNL, and RCU
+read-side critical sections for lockless readers.
+
+The ring arrays are managed by wx_alloc_q_vector() and
+wx_free_q_vector(), reached through wx_init_interrupt_scheme() and
+wx_clear_interrupt_scheme(). The probe paths call
+wx_init_interrupt_scheme() before the netdev is registered; the
+allocation path only publishes rings with rcu_assign_pointer(), so no
+RTNL is needed there. wxvf_resume() defers rebuilding the interrupt
+scheme to wxvf_reopen_subtask(), which runs under RTNL. wxvf_suspend()
+holds RTNL across wxvf_close() and wx_clear_interrupt_scheme(),
+protecting control-path readers and serializing teardown against the
+reset subtask. The service timer and work are drained before the PCI
+device is disabled.
+
+ngbe_dev_shutdown() keeps RTNL held across the WoL setup as well.
+That matches the locking of the other wx_configure_rx() callers and
+keeps the WoL configuration from racing with a channel reconfiguration,
+which re-creates the interrupt scheme. wx_clear_interrupt_scheme() has
+already zeroed the queue counts before wx_configure_rx() runs, so its
+ring loops do not access the ring arrays on this shutdown path.
+
+wx_xmit_frame() also needs to handle teardown racing with transmission:
+wx_free_q_vectors() can zero wx->num_tx_queues while the netdev remains
+registered, which could otherwise cause a modulo-by-zero, and the ring
+slot can be NULL. Bail out on either condition and account the dropped
+skb. Also account for the carrier-off path and skb_put_padto() failure;
+the latter frees the skb on error, so only the counter can be updated on
+that path.
+
+Fixes: 3f703186113f ("net: libwx: Add irq flow functions")
+Signed-off-by: Mengyuan Lou <mengyuanlou@net-swift.com>
+Reviewed-by: Simon Horman <horms@kernel.org>
+Link: https://patch.msgid.link/20261118081329.39551-2-mengyuanlou@net-swift.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+arm64: dts: imx95-verdin: fix i3c2 pinctrl group node name
+
+The pinctrl group node for I3C2 is named "i3c2cgrp", with a stray "c".
+Rename it to "i3c2grp" to match the label and the usual naming convention.
+
+Fixes: 676d7ce22f00 ("arm64: dts: freescale: Add Verdin iMX95 support")
+Signed-off-by: Francesco Dolcini <francesco.dolcini@toradex.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+drm/amdkfd: Correctly handle multi-xcc mqd size in CRIU restore
+
+kfd_criu_restore_queue validates that a CRIU restore has the
+correct mqd size, but doesn't correctly handle that the mqd
+will be scaled but the number of xccs.
+
+Change the check to handle multiple xccs correctly.
+
+Fixes: f19d8086f664 ("drm/amdkfd: Check bounds on CRIU restore queue type and mqd size")
+Signed-off-by: David Francis <David.Francis@amd.com>
+Reviewed-by: David Yat Sin <david.yatsin@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+(cherry picked from commit a69db917063c539fa09325ea22f3ff7b0626b478)
+Cc: stable@vger.kernel.org
+
+drm/xe: run compute rebind worker on device NUMA node
+
+preempt_rebind_work_func() currently runs on xe->ordered_wq, whose
+unbound worker pool spans all NUMA nodes. On multi-socket systems, if
+the rebind worker runs on a remote socket when faulting userptr pages
+marked PROT_NONE by AutoNUMA, hmm_range_fault() invokes do_numa_page()
+using the worker's NUMA node and triggers migrate_misplaced_folio(),
+pulling pages away from the GPU's local node and causing self-inflicted
+MMU notifier invalidations.
+
+Historically, xe->ordered_wq also serialised compute VM rebinds across
+the device to avoid eviction ping-pong, which should no longer be
+necessary since commit 8f25e5abcbfb ("drm/xe: Convert existing drm_exec
+transactions for exhaustive eviction") serialises OOM eviction via
+xe_validation_ctx.
+
+Move vm->preempt.rebind_work onto a dedicated WQ_UNBOUND workqueue
+queued via queue_work_node() with dev_to_node(), leaving user-fence
+signalling on xe->ordered_wq.
+
+v2 (Thomas):
+ - Drop the whole 1-at-a-time ordered wq requirement for the worker.
+ - Move the rebind destroy before destroy_wq; much safer.
+
+Suggested-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Link: https://patch.msgid.link/20261120-userptr-repin-v2-6-65e1f6e582ef@intel.com
+
+drm/xe/userptr: Make the repin retry loop non-fatal
+
+drm_gpusvm_get_pages() gives up with -EBUSY after a fixed one second
+budget if the CPU mappings keep changing during the repin. That error
+was treated as fatal: the rebind worker killed the VM, exec returned it
+to user-space and the bind ioctl converted it to -ENOMEM.
+
+Instead, time-stamp the first repin attempt of a userptr and, as long as
+the overall timeout (the userptr_repin_timeout_ms sysfs attribute, read
+on each check) hasn't expired, translate -EBUSY into -EAGAIN. Discount
+idle gaps between attempts (for example if the task was stopped via
+SIGTSTP) so resuming does not immediately trip the timeout. Callers drop
+all locks and retry:
+
+- exec and the rebind worker already retry on -EAGAIN.
+- The bind and madvise ioctls restart from the top with vm->lock
+  dropped. Since new vmas are created on each attempt, they track the
+  overall timeout themselves.
+- The pagefault handler repeats the repin.
+
+Only when the overall timeout expires is -EBUSY returned. Drop the
+-EBUSY to -ENOMEM conversion in new_vma() as -EBUSY now means just that.
+
+v2 (Matt):
+ - Reset num_ufence at the retry label in xe_vm_bind_ioctl() so user
+   fences are not counted twice across repin retries.
+ - Handle -EAGAIN from xe_vm_alloc_madvise_vma() in
+   xe_vm_madvise_ioctl() with vm->lock dropped and repin timeout
+   tracking.
+ - Discount idle gaps longer than XE_USERPTR_REPIN_IDLE_MS between
+   attempts and check signal_pending() / return -ERESTARTSYS in ioctl
+   retry loops so stopping and resuming (e.g. Ctrl-Z) works without
+   immediately timing out.
+
+Signed-off-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Co-developed-by: Matthew Auld <matthew.auld@intel.com>
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+Link: https://patch.msgid.link/20261120-userptr-repin-v2-5-65e1f6e582ef@intel.com
+
+drm/xe: Add a userptr repin timeout sysfs attribute
+
+Add a per-device sysfs attribute, userptr_repin_timeout_ms, to be used
+to bound the overall time a userptr repin is retried when the CPU
+mappings keep changing during the repin. The default is 10000 ms on
+single-node systems and 30000 ms on multi-node NUMA systems, and zero
+means retry indefinitely. The value can be changed at any time and is
+read each time the timeout is checked.
+
+v2 (Matt):
+- Reject values above INT_MAX (or reaching MAX_JIFFY_OFFSET) with
+  -EINVAL in userptr_repin_timeout_ms_store() so msecs_to_jiffies() does
+  not treat them as an infinite timeout.
+- Lower the default from 100000 ms to 10000 ms on single-node systems
+  and 30000 ms on multi-node NUMA systems (Himal).
+
+Signed-off-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Co-developed-by: Matthew Auld <matthew.auld@intel.com>
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Link: https://patch.msgid.link/20261120-userptr-repin-v2-4-65e1f6e582ef@intel.com
+
+drm/xe: Requeue the rebind worker instead of retrying in-line on -EAGAIN
+
+When the preempt rebind worker needs to retry, it currently jumps back
+and keeps holding vm->lock in write mode across the retry. Only VFs
+with migration support drop the lock and requeue the worker.
+
+Holding the vm lock across retries needlessly blocks other users of the
+lock and other work on the ordered workqueue, and makes the retry unfit
+for conditions that may last for a while, like repeatedly invalidated
+userptrs.
+
+Always drop the vm lock and requeue the worker on -EAGAIN.
+
+The userptr invalidation injection state that forces one retry per
+rebind sequence was a local variable that would be reset by a requeue.
+Move it to the vm.
+
+v2 (Matt):
+- Split out the VF preempt fence leak fix into a separate patch.
+
+Signed-off-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Reviewed-by: Matthew Auld <matthew.auld@intel.com>
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+Link: https://patch.msgid.link/20261120-userptr-repin-v2-3-65e1f6e582ef@intel.com
+
+drm/xe/vf: Free preempt fences on rebind worker retry
+
+When preempt_rebind_work_func() hits -EAGAIN after
+alloc_preempt_fences(), the SR-IOV VF migration path requeues the worker
+and returns without freeing the local preempt_fences list or emitting
+trace_xe_vm_rebind_worker_exit().
+
+Free preempt_fences and emit the exit tracepoint before returning.
+
+Fixes: 1faeeea056ab ("drm/xe/vf: Avoid indefinite blocking in preempt rebind worker for VFs supporting migration")
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Cc: <stable@vger.kernel.org> # v6.19+
+Signed-off-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Link: https://patch.msgid.link/20261120-userptr-repin-v2-2-65e1f6e582ef@intel.com
+
+drm/xe/vm: restore userptr invalidations on VMA op unwind
+
+When xe_vma_op_commit() commits DRM_GPUVA_OP_UNMAP or
+DRM_GPUVA_OP_REMAP, prep_vma_destroy() sets XE_VMA_DESTROYED while the
+old VMA's GPU page tables remain live. If a subsequent step fails and
+unwinds (for example splitting a userptr VMA where new_vma() fails, or a
+later op in an array of binds failing), a concurrent MMU notifier
+invalidation is lost on non-fault-mode VMs:
+
+  CPU0 (VM_BIND / MADVISE)            CPU1 (MMU notifier)
+  ------------------------            -------------------
+  down_write(&vm->lock)
+  xe_vma_op_commit()
+    prep_vma_destroy(vma)
+      flags |= XE_VMA_DESTROYED
+  ...
+  /* later step fails */
+                                      xe_vma_userptr_invalidate_start()
+                                        down_write(&notifier_lock)
+                                        mmu_interval_set_seq()
+                                        /* XE_VMA_DESTROYED set: skips
+                                         * vm->userptr.invalidated
+                                         */
+                                        drm_gpusvm_unmap_pages()
+                                        up_write(&notifier_lock)
+  xe_vma_op_unwind()
+    flags &= ~XE_VMA_DESTROYED
+    xe_vm_insert_vma(vm, vma)
+  up_write(&vm->lock)
+
+Once vm->lock is dropped, the VMA remains in the VM with live GPU PTEs
+pointing at unmapped pages, while neither exec nor the rebind worker
+knows to repin and rebind it.
+
+Add unprep_vma_destroy() to check xe_vma_userptr_check_repin() while
+clearing XE_VMA_DESTROYED under the notifier lock and queue invalidated
+non-fault-mode userptr VMAs onto vm->userptr.invalidated.
+
+Fixes: b06d47be7c83 ("drm/xe: Port Xe to GPUVA")
+Cc: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Cc: stable@vger.kernel.org # v6.12+
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Reviewed-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+Link: https://patch.msgid.link/20261120-userptr-repin-v2-1-65e1f6e582ef@intel.com
+
+selftests: netfilter: cover IPv6 FIB prefix suppression
+
+Extend nft_fib.sh using its existing namespaces and counter helper to
+check that suppress_prefixlength 0 suppresses a default route while
+retaining a more-specific route. Check that blackhole, unreachable and
+prohibit routes remain terminal despite a usable route in a later table.
+Include a blackhole nexthop object to distinguish result reject flags
+from flags on the FIB entry.
+
+Require a positive counter for the expected nftables FIB result. Compare
+it with the output device or rejection error from an ordinary lookup.
+
+Label ruleset-load failures and skip the affected checks when IPv6 prefix
+suppression or nexthop objects are unavailable.
+
+Run these checks after the existing default-table tests so that adding
+policy rules does not remove coverage of the path without custom IPv6
+rules. The router's logging RPF rules have already been removed by then,
+allowing neighbour discovery during intentionally different reverse-route
+states.
+
+Signed-off-by: Leonard Lausen <leonard@lausen.nl>
+Link: https://patch.msgid.link/20261117110813.9894-4-leonard@lausen.nl
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+ipv6: Honor suppress_prefixlength in fib6_lookup()
+
+When custom FIB rules are configured, fib6_lookup() performs the lookup
+via fib6_rule_action_alt() which calls fib6_table_lookup() and only
+populates the f6i, nh, fib6_flags and fib6_type fields of the FIB
+result. However, fib6_rule_suppress() only examines the rt6 field, which
+is only populated when the lookup is performed via one of the callers of
+fib6_rule_lookup() such as ip6_route_output(). As a result,
+fib6_lookup() ignores suppress_prefixlength.
+
+This was not a problem for nftables until commit 1c32b24c234b
+("netfilter: nft_fib_ipv6: switch to fib6_lookup") switched the FIB
+expression from ip6_route_lookup() / nf_ip6_route() to fib6_lookup().
+Since then, with a rule that suppresses the default route in the main
+table before looking up a VPN table (as commonly configured for
+WireGuard), the FIB expression returns the suppressed default route
+instead of the VPN route. Strict reverse path filtering then drops
+replies received over the VPN.
+
+Fix by evaluating suppress_prefixlength against the prefix length of
+the FIB entry when the lookup is performed via fib6_lookup().
+
+fib_rules_lookup() only invokes the suppress callback when the rule
+action returns 0. Unlike __fib6_rule_action(), fib6_rule_action_alt()
+returns 0 for reject routes and instead sets RTF_REJECT in the result.
+Do not suppress such routes so that they continue to terminate the
+lookup, as with ip6_route_output() and IPv4. Check the flags in the
+result rather than in the FIB entry so that blackhole nexthop objects
+are also covered.
+
+suppress_ifgroup is not handled since fib6_table_lookup() does not
+perform multipath selection and the nexthop it returns might not be the
+one that is eventually used.
+
+Observed during WireGuard use and reproduced on unmodified v7.4-rc2,
+without instrumentation or error injection. Verified with namespace
+probes and nft_fib.sh on the rebuilt v7.4-rc2-based kernel.
+
+Fixes: 1c32b24c234b ("netfilter: nft_fib_ipv6: switch to fib6_lookup")
+Link: https://github.com/firewalld/firewalld/issues/1600
+Signed-off-by: Leonard Lausen <leonard@lausen.nl>
+Reviewed-by: Ido Schimmel <idosch@nvidia.com>
+Link: https://patch.msgid.link/20261117110813.9894-3-leonard@lausen.nl
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+tracing/filters: Use atomic bitops and READ_ONCE() for trace_event_file::flags
+
+syzbot reported a KCSAN data race on struct trace_event_file::flags
+between filter_disable() and __trace_trigger_soft_disabled():
+
+  BUG: KCSAN: data-race in __trace_trigger_soft_disabled /
+  apply_subsystem_event_filter
+
+  write to 0xffff888100172888 of 8 bytes by task 5433 on cpu 0:
+   filter_disable [inline]
+   process_system_preds [inline]
+   create_system_filter [inline]
+   apply_subsystem_event_filter+0x28f/0xcd0
+   subsystem_filter_write+0x79/0xd0
+
+  read to 0xffff888100172888 of 8 bytes by task 5440 on cpu 1:
+   __trace_trigger_soft_disabled+0x20/0x1a0
+   trace_trigger_soft_disabled [inline]
+
+filter_disable() and event_set_filtered_flag() update
+EVENT_FILE_FL_FILTERED using non-atomic read-modify-write operations on
+file->flags and compare old_flags != file->flags to decide whether to
+call trace_buffered_event_disable() / trace_buffered_event_enable().
+
+Because other bits in file->flags (such as
+EVENT_FILE_FL_SOFT_DISABLED_BIT from event enable/disable triggers) can
+be modified concurrently without event_mutex using atomic bitops, the
+non-atomic RMW can lose concurrent bit updates or misdetect a flag
+transition and unbalance the buffered event refcount.
+
+Use test_and_clear_bit() / test_and_set_bit() on
+EVENT_FILE_FL_FILTERED_BIT in filter_disable() and
+event_set_filtered_flag(), and use READ_ONCE() / test_bit() for lockless
+readers of file->flags in the trace event fast paths.
+
+CC: stable@vger.kernel.org
+Link: https://patch.msgid.link/179533184612.139632.4029978219979965754.stgit@devnote2
+Reported-by: syzbot+1faa12be48036b80e416@syzkaller.appspotmail.com
+Closes: https://lore.kernel.org/all/6b0234dc.44b41460.34b83f.0019.GAE@google.com
+Fixes: 0fc1b09ff1ff ("tracing: Use temp buffer when filtering events")
+Signed-off-by: Masami Hiramatsu (Google) <mhiramat@kernel.org>
+Signed-off-by: Steven Rostedt <rostedt@goodmis.org>
+
+ACPICA: events: Fix AcpiEvClearGpeDispatchByOwner handler type processing
+
+GPEs can have different callbacks tied to them - methods, notifies and
+handlers. Handlers, usually being functions called from C drivers,
+override methods, but they save the pointer to them and restore them
+later when handlers are unloaded.
+
+Check and clear the methods hidden under the handler.
+
+Link: https://github.com/acpica/acpica/commit/578d52b5d1f4
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/36e3df265cf6a5e85d108268c28eb4d7c4e7ab38.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: events: Remove redundant code
+
+This snippet happens inside the case part of a switch/case statement. It
+only checks whether the switch and case value match which makes no sense
+since they will always match. Remove the check.
+
+Link: https://github.com/acpica/acpica/commit/a7f8f92b0422
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/5071a5286e570bc87844df41525ece3738601784.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: events: Add missing event mutex to AcpiEvClearGpeDispatchByOwner()
+
+While AcpiEvClearGpeDispatchByOwner() holds the global spinlock there
+are other GPE related functions that work on GPE blocks and they acquire
+the ACPI_MTX_EVENTS mutex.
+
+Acquire the same mutex around handling GPE blocks to avoid any races
+between the different functions.
+
+Link: https://github.com/acpica/acpica/commit/fa543fc1bab6
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/8fa96a3a40ac4e7f19679ace75ab3ccde1517bfe.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: IORT: Add Root Complex PASID Flags field
+
+The IORT spec, Issue E.c (ARM DEN 0049E.c, January 2022), bumps the
+Root Complex Node to revision 4 and adds two PASID descriptors:
+
+  - PASID Capabilities at byte offset 33 (2 bytes), bits[4:0] of which
+    report the Max PASID Width supported by the Root Complex.
+  - Flags at byte offset 36 (4 bytes), bit 0 of which reports whether
+    the Root Complex itself supports PASID. This is distinct from the
+    existing ATS Attribute bit 2 (at offset 24) that only reports
+    whether the RC forwards PASID information on translated
+    transactions.
+
+ACPI_IORT_ROOT_COMPLEX in source/include/actbl2.h was updated for the
+E.c PASID Capabilities descriptor (offset 33) but stops short with a
+trailing 'UINT8 Reserved[]' flexible array, so the new Flags field at
+offset 36 is unreachable and the existing ACPI_IORT_PASID_*
+definitions have no consumer.
+
+Replace the trailing flexible array with a fixed 'UINT8 Reserved[1]'
+followed by 'UINT32 Flags' so the struct fully covers RC node
+revision 4, and add the ACPI_IORT_RC_PASID_SUPPORTED mask for bit 0
+of the new field. With #pragma pack(1) in effect for actbl2.h, this
+lands the new field at the spec-mandated absolute offset 36.
+
+Link: https://github.com/acpica/acpica/commit/21e638b5d118
+Signed-off-by: Vidya Sagar <vidyas@nvidia.com>
+Link: https://github.com/open-acpica/acpica/pull/1246
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/ec91a97b1bcb1fc57c379943ab87a45d6666a8fc.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: parser: Fix parse tree memory leak on AML execution error unwind
+
+AcpiPsCompleteThisOp() checks WalkState->OpInfo->Class when deciding
+whether to defer deletion of an AML_CLASS_ARGUMENT parse object to its
+parent. During error unwind, however, WalkState->OpInfo can still refer
+to the child that failed while Op refers to an enclosing scope.
+
+If that child is an AML_INT_NAMEPATH_OP, the enclosing parse subtrees
+are skipped as well. A nested control method has RootOp = NULL, so an
+unattached top-level If subtree can leak on every failed evaluation.
+
+Look up the opcode class of Op directly and only defer argument-object
+deletion when Op has a parent. Preserve WalkState->Opcode, which the
+parser still uses when skipping failed module-level scopes. Remove the
+extra region-error AcpiPsDeleteParseTree() call now that completion owns
+that deletion, and return discarded control states through
+AcpiUtDeleteGenericState() instead of freeing cached objects directly.
+
+Tested with native iASL and acpiexec using a nested _GPE._L6F method
+whose If predicate calls a missing external _STA method. The unpatched
+interpreter leaves 64 parse objects after 32 evaluations; the patched
+interpreter leaves none. Both retain the expected AE_NOT_FOUND result.
+Normal If/Return evaluations continue to return 0 and 42.
+
+Link: https://github.com/acpica/acpica/commit/2627fccee606
+Link: https://bugzilla.kernel.org/show_bug.cgi?id=221241
+Link: https://lore.kernel.org/all/CAOx7e9+Vv8Pdyks=AbE5XG0ZyDgtKToKyBLTnt+H5RPn6VymVg@mail.gmail.com/
+Signed-off-by: Iurii Trukhin <yuri@trukhin.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/37d308175937846fedd3d81d786831906e746dbd.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: tables: Fix table buffer leak when Load fails verification
+
+Commit "Improve error handling in table loading process to ensure proper
+cleanup on failure" removed the ACPI_FREE of the table buffer from the
+error path of AcpiExLoadOp, assuming lower layers always release it.
+That holds only when the table was installed and AcpiTbLoadTable failed.
+
+If AcpiTbVerifyTempTable fails in AcpiTbInstallStandardTable (e.g.
+AE_ALREADY_EXISTS when the table is already loaded), the error path
+calls AcpiTbReleaseTempTable, which is a no-op for
+ACPI_TABLE_ORIGIN_INTERNAL_VIRTUAL. The buffer allocated by the Load
+operator leaks on every failed Load.
+
+Make AcpiTbInstallAndLoadTable always consume an INTERNAL_VIRTUAL
+table and free it when AcpiTbInstallStandardTable fails. Document
+this in the function header and fix the comment in AcpiExLoadOp.
+Verified with acpiexec by executing Load twice on the same SSDT buffer.
+
+Link: https://github.com/acpica/acpica/commit/bc6a09d20be6
+Signed-off-by: Pawel Chmielewski <pawel.chmielewski@linux.intel.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/9a8c8831757087b3a9b9e0296677a0caf10678aa.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: Executer: Resolve package index references used as integer operands
+
+Resolving a Local or Arg retrieves its stored object but does not resolve
+an Index reference stored there to the referenced package element. When
+that reference is used as an integer operand, implicit conversion rejects
+it with AE_AML_OPERAND_TYPE.
+
+This prevents FAN0._FST on the Samsung Galaxy Book 930XDB from returning
+status whenever the fan is running. The method stores an Index reference
+into its fan-speed table in Local1 and then uses Add (Local1, 10, Local1).
+
+Resolve a remaining package Index reference before integer conversion.
+Release the replaced reference inside AcpiExResolveObjectToValue() - it
+seems to be missing there with even a comment mentioning the
+non-existant reference removal. Limit this to integer operands so Store,
+CopyObject and method calls continue to preserve references. Leave
+Increment and Decrement's synthetic operand resolution unchanged; their
+reference-target handling requires a separate fix.
+
+Add a standalone ASL regression covering local and argument inputs,
+integer conversion, reference preservation, target replacement and invalid
+operands. The extracted fan method also returns the expected status for
+all defined fan states with this change.
+
+Link: https://github.com/acpica/acpica/commit/aaa58f4b62a9
+Link: https://github.com/open-acpica/acpica/issues/908
+Signed-off-by: Leonard Lausen <leonard@lausen.nl>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/1874837cbfb6cf86ad54b4f64fab3a3255521a7e.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: actbl2: MPAM: adapt to MPAM ACPI spec v3.1
+
+The latest edition of the "ACPI for MPAM Platform Design Document" (ARM
+DEN0065C [1]) re-purposes the current Reserved2 field in the MPAM ACPI
+table to hold an offset value for the MPAM Firmware backed interface.
+Also the MSC structure gets abstracted a bit, which renames the Reserved
+field to type, although it stays at 0, for the time being.
+
+Rename and describe the new fields in the table struct definition.
+
+[1] https://support.arm.com/documentation/den0065/latest
+
+Link: https://github.com/acpica/acpica/commit/4f4a36a99c1d
+Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/28fcfb138c8630dd69e738306a79afb3dae29410.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: release: Update version to 20260930
+
+Write most relevant changes that happened since the last release. Move
+the release notes to a markdown file for nice formatting compared to the
+currently used txt file. Finally update the release number.
+
+Link: https://github.com/acpica/acpica/commit/e85aa3bebaae
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/4f02e8d38f5dc68d023630da0cf14f2bae45c7cf.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: iASL: Fix the truncated count of external control methods
+
+AcpiGbl_NumExternalMethods counts the external control methods that the
+disassembler finds in a table. Its type is BOOLEAN, which is an unsigned
+char, so the counter wraps at 256. A table with more than 255 external
+control methods gets a wrong count.
+
+The wrong count makes the disassembler print a bogus warning.
+AcpiGbl_ResolvedExternalMethods is a UINT32 and keeps the correct value.
+The two counts then differ, even when the disassembler resolves every
+method. AcpiDmUnresolvedWarning() subtracts the counts to get the number
+of unresolved methods. That unsigned subtraction wraps and gives a very
+large number. A table with 300 externals, all of them resolved, reports
+"There were 44 external control methods found during disassembly, but
+only 300 were resolved (4294967040 unresolved)".
+
+A count that is an exact multiple of 256 truncates to zero. In that case
+AcpiDmUnresolvedWarning() returns early and prints no warning at all,
+even when methods stay unresolved.
+
+Change the type of AcpiGbl_NumExternalMethods to UINT32, which is the
+type of AcpiGbl_ResolvedExternalMethods.
+
+Link: https://github.com/acpica/acpica/commit/36a5217a09bd
+Link: https://github.com/open-acpica/acpica/pull/1221
+Originally-by: abhinavmir <atg271@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/b31935b7374f82590eaf14eca26e0a013bf0d0ba.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: iASL: Complete KEYP support
+
+Add the iASL disassembler, table compiler, and template support for the
+KEYP (Key Programming Interface for Root Complex Integrity and Data
+Encryption) table.
+
+Add the KEYP entry to the supported-tables list and introduce an
+ACPI_DMT_KEYP opcode so the subtable Type field decodes to a name.
+
+Link: https://github.com/acpica/acpica/commit/39bcadc69364
+Link: https://github.com/open-acpica/acpica/pull/1204
+Signed-off-by: Pawel Chmielewski <pawel.chmielewski@intel.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/1dab489b46ff26fe5464571906682ac15ffdd571.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: ACPI 6.5 Add support for the MISC table
+
+ACPI 6.5 Introduces MISC table and the definition for Miscellaneous GUIDed
+Table Entries. This commit adds support for this table, specifically in
+compiler, disassembler and template generator.
+Refer to section 5.2.33. "Miscellaneous GUIDed Table Entries" of ACPI
+6.5 specification for further information.
+
+Link: https://github.com/acpica/acpica/commit/727cd62d95fc
+Link: https://github.com/open-acpica/acpica/pull/1199
+Signed-off-by: Pawel Chmielewski <pawel.chmielewski@intel.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/e9cc7ab5219926220c7af1e968548bb033366f00.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: Add ACPI_MSG_DEBUG to set KERN_DEBUG for debug output
+
+acpi_debug_print() emits ACPI debug output using multi-part
+acpi_os_printf() and acpi_os_vprintf() calls without any loglevel
+prefix.
+
+When acpi_os_vprintf() processes a chunk without a loglevel prefix
+(printk_get_level() returns 0), it prepends KERN_CONT. Because the initial
+header chunk lacks a loglevel prefix, it either attaches to a preceding
+unfinalized log message (inheriting its level) or, when split across
+printk buffer records, falls back to the default message loglevel rather
+than KERN_DEBUG. This can cause dmesg to misinterpret and colorize debug
+messages as errors.
+
+Define ACPI_MSG_DEBUG as KERN_DEBUG in aclinux.h (with an empty fallback
+in acutils.h for ACPICA OS-independence) and prefix debug message headers
+and context switch output in acpi_debug_print() with ACPI_MSG_DEBUG so
+that printk records are properly tagged with KERN_DEBUG.
+
+Link: https://github.com/acpica/acpica/commit/802446cd7816
+Signed-off-by: Mario Limonciello (AMD) <superm1@kernel.org>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/f8a7b2b9416e1de4675bd5867472641c51fc13e0.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: add UBRT (UnifiedBus Root Table) definitions
+
+Add UBRT table structure definitions as specified in
+"UnifiedBus Root Table (UBRT) Specification Revision 1.0" [1].
+
+UBRT table signature was reserved and published in links to ACPI-related
+documents: https://uefi.org/acpi.
+
+The UBRT provides the OS with fundamental configuration and architectural
+information necessary to initialize and manage the UB device.
+
+This includes:
+- UBRT main table structure (ACPI_TABLE_UBRT)
+- UBC (UnifiedBus Bus Controller) information sub-table
+- UMMU (UnifiedBus Memory Management Unit) information sub-table
+- UB Reserved Memory information sub-table
+
+[1]: https://www.unifiedbus.com/en/docs/UB-Root-Table-Spec-1.0-en
+
+Link: https://github.com/acpica/acpica/commit/8565698cefd9
+Link: https://github.com/open-acpica/acpica/pull/1211
+Signed-off-by: Hanjun Guo <guohanjun@huawei.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/75d98747303ca235cfcbb374c259492493132969.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: namespace: Fix possible underflow and NULL pointer dereference
+
+AcpiPsGetNextNamestring modifies ParserState.Aml. Since it can take on
+the AmlEnd value, further instruction that do Aml++ can cause underflows
+on pointer arithmetic that's done to calculate AmlLength. Also the
+return value can be NULL which is not checked currently.
+
+Verify that return value is not NULL and check if ParserState.Aml can be
+incremented safely.
+
+Link: https://github.com/acpica/acpica/commit/ff5efd5d4ee3
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/06aed38d0201b7ff7c088058e7b1625660279327.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: compiler: Add _Ixx GPE object
+
+ACPI 6.6 specification, chapter 5.6.4.3 mentions an _Ixx object (where
+xx is a two-digit hexadecimal number) which presence indicates that the
+corresponding GPE is enabled in the low power S0 idle state.
+
+Add a new reserved name type to symbolize an object. Since the
+specification mentions that just the presence of the object is required,
+any one of Name(), Method(), Device(), etc. with the _Ixx name should be
+a valid indication.
+
+Update comments and the disassembler path.
+
+Link: https://github.com/acpica/acpica/commit/7bf643309c2f
+Link: https://github.com/open-acpica/acpica/pull/1223
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/88365e5ab7928740a1b8ce6369e7b6f44102e869.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: executer: Fix NULL pointer dereference in AcpiExStoreObjectToIndex()
+
+Fix a possible NULL pointer dereference when trying to store an empty
+buffer into an indexed string or buffer. Source-buffers are only
+allocated if the Length is non-zero.
+
+Similarly to AcpiExConvertToInteger() reject empty buffers with an
+error.
+
+Link: https://github.com/acpica/acpica/commit/077d74a42549
+Reported-by: Dot Slash <jyjuykuytweg@gmail.com>
+Closes: https://github.com/open-acpica/acpica/issues/1193
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/ba9799356cbdc872dc0436a0ff03567637bca801.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: parser: Set AML length for bytelist
+
+The sanity check introduced in [1] leads to failures for
+resource templates. AcpiDmIsResourceTemplate compares the Length
+variable to BufferLength - the problem being that Length was never
+set. This causes the decompiler to decompile valid resource
+templates as plain buffers.
+
+Fix it by setting the AML length properly.
+
+[1] https://github.com/open-acpica/acpica/commit/3ce09021b677
+
+Link: https://github.com/acpica/acpica/commit/bb546a65fa3e
+Signed-off-by: Rong Zhang <i@rong.moe>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/d32f3fdc439e5aa8153a14f5ea979465b3ee87c4.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: fix: build error with gcc 16: unused-but-set-variable
+
+Since GCC 16, -Wunused-but-set-* warning options have been extended to
+have multiple levels controlling what kinds of uses disable the warnings
+for variables which are otherwise unused. Older versions of GCC only
+implemented what has become -Wunused-but-set-variable=1 or
+-Wunused-but-set-parameter=1, while the new default for
+-Wunused-but-set-variable or -Wunused-but-set-parameter is =3 (the new
+defaults are also used when these warnings are enabled by -Wall or
+-Wextra, respectively). =2 ignores pre/post inc/decrements on the
+variable, =3 also ignores compound assignments if the LHS variable is
+not also used on the RHS.
+
+Use ACPI_UNUSED_VAR on the NumCarats variable. This variable causes the
+unused warning because its use is only compiled if ACPI_DEBUG_OUTPUT is
+defined.
+
+Link: https://github.com/acpica/acpica/commit/24aa4f85589b
+Signed-off-by: purofle <yuguo.or@isrc.iscas.ac.cn>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/cfbb1329ac34adbe6e18d5dd68b42eb8f58c096a.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: namespace: Recognize alias node types in detach
+
+Link: https://github.com/acpica/acpica/commit/1ee856f62d40
+Closes: https://github.com/open-acpica/acpica/issues/1183
+Signed-off-by: ikaros <void0red@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/a3d0315945d71c93ae9dca5c77faec95519e30c8.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: Fix object reference update to skip non-local notify types
+
+Link: https://github.com/acpica/acpica/commit/53d7ddc850a8
+Closes: https://github.com/open-acpica/acpica/issues/1181
+Signed-off-by: ikaros <void0red@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/acd59dc3f22a2bcb19980f5919d070583c4e9251.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: tables: Fix heap-buffer-overflow in AcpiTbFindTable
+
+The OEM ID and OEM Table ID string operands passed to AcpiTbFindTable
+can be shorter than ACPI_OEM_ID_SIZE (6) and ACPI_OEM_TABLE_ID_SIZE (8).
+The unconditional memcpy reads past the string allocation when the input
+is too short. Validate string length before memcpy and copy only what
+is available, relying on the prior memset to zero-pad the remainder.
+
+Link: https://github.com/acpica/acpica/commit/dfb5b18ef458
+Closes: https://github.com/open-acpica/acpica/issues/1179
+Signed-off-by: ikaros <void0red@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/890d6f3dee8413a1fd05d287a0a165e65459be90.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: executer: Add bounds checking for PCC field write access
+
+Add validation in AcpiExWriteDataToField to ensure that PCC field
+writes do not exceed the bounds of the InternalPccBuffer. Check for
+a NULL buffer pointer and verify that BaseByteOffset + field byte
+length does not exceed Region.Length.
+
+Link: https://github.com/acpica/acpica/commit/1cba59bce8e0
+Closes: https://github.com/open-acpica/acpica/issues/1175
+Signed-off-by: ikaros <void0red@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/75a5752bc41966592499a5e206b0ea919abf806c.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: Improve error handling in table loading process
+
+The AML Load operator can install a table that acpi_tb_load_table()
+then fails to load. In that case acpi_tb_install_and_load_table()
+returns an error but leaves the table descriptor in
+acpi_gbl_root_table_list. acpi_ex_load_op() then frees the table
+buffer, so the descriptor still points to freed memory. Later users of
+the table list access the freed table. For example,
+acpi_tb_terminate() does when it uninstalls all tables.
+
+When loading fails, uninstall the table in
+acpi_tb_install_and_load_table(). For internally allocated tables this
+also frees the table buffer, so acpi_ex_load_op() must stop freeing it.
+
+Link: https://github.com/acpica/acpica/commit/d243755c4750
+Closes: https://github.com/open-acpica/acpica/issues/1173
+Signed-off-by: ikaros <void0red@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/90c95493e67bb2379dd26cb3dfad8e72ee36788a.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: Validate 4-char field names before namespace lookup
+
+acpi_ds_get_field_names() and acpi_ds_init_field_objects() pass the
+4-byte name of a named field (arg->named.name) to acpi_ns_lookup()
+without checking it first. acpi_ns_lookup() treats its argument as an
+AML name string. If malformed AML makes the first byte of the field name
+AML_DUAL_NAME_PREFIX (0x2E) or AML_MULTI_NAME_PREFIX (0x2F),
+acpi_ns_lookup() reads more name segments past the 4-byte name. That is
+past the end of the parse object, which is a heap out-of-bounds read.
+
+Before calling acpi_ns_lookup(), check that the field name is a valid
+ACPI name segment. Return AE_BAD_CHARACTER if it is not.
+
+Link: https://github.com/acpica/acpica/commit/cd05b72db519
+Closes: https://github.com/open-acpica/acpica/issues/1171
+Signed-off-by: ikaros <void0red@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/c7ee9e92a0f5f776da4deb838e7699a66371ed5e.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: executer: Add bounds checking for PCC field read access
+
+Add validation in AcpiExReadDataFromField to ensure that PCC field
+reads do not exceed the bounds of the InternalPccBuffer. Check for
+a NULL buffer pointer and verify that BaseByteOffset + field byte
+length does not exceed Region.Length.
+
+Link: https://github.com/acpica/acpica/commit/661d2310fd25
+Closes: https://github.com/open-acpica/acpica/issues/1165
+Signed-off-by: ikaros <void0red@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/abf60c5de07dfe3b6736a4a635c36321c36e2724.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: Events: Clear GPE dispatch by owner during table unload
+
+When a table is unloaded, its GPE method handlers must be cleared to
+prevent use-after-free. Add AcpiEvClearGpeDispatchByOwner() which walks
+all GPE blocks and clears dispatch info for methods owned by the
+unloading table. If a matching GPE is currently dispatching,
+AE_ABORT_METHOD is returned and the unload is aborted.
+
+Also add a dispatch-type re-check in AcpiEvAsynchExecuteGpeMethod to
+handle the case where dispatch was cleared between scheduling and
+execution.
+
+Link: https://github.com/acpica/acpica/commit/13dcd9b19a46
+Signed-off-by: ikaros <void0red@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/5f7f5a6372c547b5c24d7ca915efdac7151d97dd.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: CEDT: RDPAS: Fix incorrect field positions for RDPAS
+
+The 'Address' and 'Protocol' fields for RDPAS are reversed.
+Correct them by swapping the positions.
+
+Link: https://github.com/acpica/acpica/commit/041416c33eab
+Signed-off-by: Dave Jiang <dave.jiang@intel.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/24493c0a326677bef5c42fc8ed0f09397b13ddbc.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: CEDT: RDPAS: Add missing reserved field in RDPAS structure
+
+Add the missing 3 reserved bytes at the end of the RDPAS structure.
+
+Link: https://github.com/acpica/acpica/commit/88d82d3ae53e
+Signed-off-by: Dave Jiang <dave.jiang@intel.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/fa4dcd0bbc16ff6e9d7470c38d68f968bfb91004.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: Utilities: Fix for AcpiUtVerifyChecksum warning display
+
+Remove redundant subtraction which is done already in
+AcpiUtGenerateChecksum.
+Looks like it is a leftover from a refactor [1] where
+AcpiTbVerifyChecksum used to call AcpiTbChecksum which does not
+do the substraction (like the Acpi(Dm\Ut)GenerateChecksum does).
+Found by using iasl to generate checksum for SWFT tables.
+
+[1]:
+https://github.com/acpica/acpica/commit/8ac4e5116f59d6f9ba2fbeb9ce22ab58237a278f
+
+Link: https://github.com/acpica/acpica/commit/9b2b1dd021a6
+Signed-off-by: Maciej Strozek <mstrozek@opensource.cirrus.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/b81de24dbc969539ad0b7b2b386ed4d26060def7.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: Introduce a new HEST notification type for RISC-V SSE events
+
+The GHES entry's notification structure contains the notification
+to be used for a given error source. For error sources delivering
+events over SSE, it should contain the new SSE notification type.
+
+Link: https://github.com/acpica/acpica/commit/f73f39352c11
+Signed-off-by: Himanshu Chauhan <himanshu.chauhan@oss.qualcomm.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/59c5e18dfae7a62a7864040083e21b739fd30bb3.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: components: Fix typo: "numer" -> "number"
+
+There is a typo in a comment. Fix it.
+
+Link: https://github.com/acpica/acpica/commit/5c8d1e7129f0
+Signed-off-by: Colin Ian King <colin.i.king@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/c47bf6dd3586e8a447a22545ae740e90debf27df.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ACPICA: components: Fix typo "Supress" -> "Suppress"
+
+There are typos in comments. Fix them.
+
+Link: https://github.com/acpica/acpica/commit/b4c87a6253ad
+Signed-off-by: Colin Ian King <colin.i.king@gmail.com>
+Signed-off-by: Maciej Wieczor-Retman <maciej.wieczor-retman@intel.com>
+Link: https://patch.msgid.link/ea95dedff9e3c834ecf6612ca51a9392f26c20aa.1795194329.git.maciej.wieczor-retman@intel.com
+Signed-off-by: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
+
+ftrace: Reject "!!" in front of a set_ftrace_filter command
+
+A command written to set_ftrace_filter with two '!' in front of the
+function glob triggers the WARN_ON() in
+unregister_ftrace_function_probe_func():
+
+  # echo '!!vfs_read:traceoff' >> set_ftrace_filter
+  WARNING: kernel/trace/ftrace.c:5675 at unregister_ftrace_function_probe_func+0x662/0x870
+
+The command callbacks strip the first '!' and pass the rest as the glob
+of the probe to remove. filter_parse_regex() then reports the second
+'!' as a negated glob, which function probes do not support.
+
+Return -EINVAL for such input in ftrace_process_regex(), before a
+command callback is called.
+
+Cc: stable@vger.kernel.org
+Link: https://patch.msgid.link/20261119191205.32892-1-evanfengff@gmail.com
+Fixes: 23b4ff3aa479 ("ftrace: add traceon traceoff commands to enable/disable the buffers")
+Suggested-by: Steven Rostedt <rostedt@goodmis.org>
+Signed-off-by: Yifan Feng <evanfengff@gmail.com>
+Reviewed-by: Masami Hiramatsu (Google) <mhiramat@kernel.org>
+Signed-off-by: Steven Rostedt <rostedt@goodmis.org>
+
+ring-buffer: Annotate the speculative iterator event copy
+
+A non-consuming iterator speculatively copies an event while a writer
+may overwrite its page. The reader lock excludes other readers, but not
+writers, so KCSAN reports the concurrent memcpy() and event reservation
+accesses.
+
+The iterator already validates the page stamp and committed size after
+the copy and retries if the page changed. This makes the race intentional
+and the KCSAN report a false positive. Mark the speculative copy with
+data_race() to document the allowed access and suppress the report.
+
+Link: https://patch.msgid.link/20261113083446.177306-1-zhujun2@cmss.chinamobile.com
+Signed-off-by: Zhu Jun <zhujun2@cmss.chinamobile.com>
+Signed-off-by: Steven Rostedt <rostedt@goodmis.org>
+
+tracing/probes: Zero out faulted dereferenced fields
+
+While looking at tasks global descriptor tables, I discovered the
+following anomaly:
+
+~# echo 't:sched sched_switch prev=prev mm=(task_struct)prev->mm ppgd=(task_struct)prev->mm->pgd' > /sys/kernel/tracing/dynamic_events
+
+The above creates a tprobe on the sched_switch tracepoint and records the
+previous task_struct pointer, it's mm_struct and the pgd the mm_struct
+points to.
+
+~# trace-cmd start -e tracepoints:sched
+
+            bash-1050    [000] d..3.    90.829478: sched: (__probestub_sched_switch+0x0/0x10) prev=0xffff88d30b623600 mm=0xffff88d30108c600 ppgd=0xffff88d33352b000
+          <idle>-0       [002] d..3.    90.836024: sched: (__probestub_sched_switch+0x0/0x10) prev=0xffff88d301870000 mm=0x0 ppgd=0x0
+     rcu_preempt-15      [002] d..3.    90.836031: sched: (__probestub_sched_switch+0x0/0x10) prev=0xffff88d3013ad100 mm=0x0 ppgd=0xffff88d33352b000
+
+The first event has is a user task that has both a valid mm_struct and a pgd.
+The second event is a kernel task where the mm_struct is NULL and so is the
+dereferenced pgd pointer.
+
+The third event is where things looked strange. The mm_struct is NULL but
+the dereferenced pgd has a value! That is: NULL->pgd produced something
+other than zero.
+
+The reason for this is that the probe_mem_read() and probe_mem_read_user()
+do not write to the destination on failure. The process_fetch_insn_bottom()
+loop does not check the return value of the dereference (as it is the last
+one), and does not update the event. That leaves the value for that failed
+field to be whatever was in the ring buffer at that time.
+
+Have both probe_mem_read() and probe_mem_read_user() set the destination to
+zero on failure to read the address.
+
+Now all pgd are zero when mm is zero.
+
+Also update the stage 2 of process_fetch_insn_bottom() to not return on
+fault but to just set the value to zero and also do not even bother
+dereferencing the address if the value is already zero. This allows the
+code to continue and fill in the zero into the memory location on the
+ring buffer.
+
+Link: https://lore.kernel.org/all/20261124092447.4dbf5233@gandalf.local.home/
+
+Cc: stable@vger.kernel.org
+Fixes: 533059281ee59 ("tracing: probeevent: Introduce new argument fetching code")
+Signed-off-by: Steven Rostedt <rostedt@goodmis.org>
+Signed-off-by: Masami Hiramatsu (Google) <mhiramat@kernel.org>
+
+net: dsa: motorcomm: Add devlink info and resources
+
+Expose the ASIC model via devlink info (ASIC_ID), and register devlink
+resources for ACLs and meters. Document the devlink support.
+
+Signed-off-by: David Yang <mmyangfl@gmail.com>
+Link: https://patch.msgid.link/20261119171528.681819-1-mmyangfl@gmail.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+net/mlx5e: Fix incorrect name of rx_symbol_err_phy counter in documentation
+
+rx_symbol_err_phy was incorrectly referenced as rx_symbol_error_phy in
+the rx_crc_errors_phy description, fix it.
+
+Fixes: 8ce3b586faa4 ("net/mlx5: Add counter information to mlx5 driver documentation")
+Signed-off-by: Gal Pressman <gal@nvidia.com>
+Reviewed-by: Nimrod Oren <noren@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20261120083050.2540739-3-tariqt@nvidia.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+net/mlx5e: Remove documentation of nonexistent counters
+
+- rx_bits_phy never existed.
+- rx_mpwqe_frag was removed by [1].
+- dev_out_of_buffer never existed, and looks like a duplicate of
+  dev_internal_queue_oob.
+
+[1] Commit 7e426671704d ("net/mlx5e: Single flow order-0 pages for
+Striding RQ")
+
+Fixes: 8ce3b586faa4 ("net/mlx5: Add counter information to mlx5 driver documentation")
+Signed-off-by: Gal Pressman <gal@nvidia.com>
+Reviewed-by: Nimrod Oren <noren@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20261120083050.2540739-2-tariqt@nvidia.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+drm/amdkfd: Correctly handle multi-xcc mqd size in CRIU restore
+
+kfd_criu_restore_queue validates that a CRIU restore has the
+correct mqd size, but doesn't correctly handle that the mqd
+will be scaled but the number of xccs.
+
+Change the check to handle multiple xccs correctly.
+
+Fixes: f19d8086f664 ("drm/amdkfd: Check bounds on CRIU restore queue type and mqd size")
+Signed-off-by: David Francis <David.Francis@amd.com>
+Reviewed-by: David Yat Sin <david.yatsin@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add gfx v13 ip block
+
+Add gfx v13 ip block.
+V2: Re-emit the unprocessed state after resetting the queue.
+Drop the soft_recovery callbacks as the queue reset replaces
+it. Kernel gfx queues do not need to be reinitialized or
+remapped after a reset.  Align with gfx12.
+
+v2: rebase (Alex)
+v3: squash in MQD updates
+v4: rebase (Alex)
+v5: squash in various fixes
+
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Likun Gao <Likun.Gao@amd.com>
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add imu v13 ip block v2
+
+Add imu v13 ip block.
+V2: clean up code.
+
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Likun Gao <Likun.Gao@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+net/mlx5: Declare no DMA segment boundary for data direct device
+
+The PCI core initialises every PCI device with a DMA segment boundary
+mask of 0xffffffff in pci_device_add(), which forbids any segment from
+crossing a 4GB-aligned address regardless of its length. The data direct
+device raises the default maximum segment size to 2GB but keeps that
+boundary, although it has no such limitation.
+
+Declare that explicitly, in line with mlx5_core, to avoid a mismatch
+between the declared constraints and the hardware capabilities.
+
+Signed-off-by: Yishai Hadas <yishaih@nvidia.com>
+Reviewed-by: Moshe Shemesh <moshe@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Reviewed-by: Daniel Machon <daniel.machon@microchip.com>
+Link: https://patch.msgid.link/20261120081819.2538191-3-tariqt@nvidia.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+net/mlx5: Declare no DMA segment boundary restriction
+
+The PCI core initialises every PCI device with a DMA segment boundary
+mask of 0xffffffff in pci_device_add(), which forbids any segment from
+crossing a 4GB-aligned address regardless of its length. mlx5_core
+raises the default maximum segment size to 2GB but never overrides the
+boundary, although the device has no such limitation.
+
+Consumers such as ib_umem_get() coalesce physically contiguous pages up
+to the maximum segment size without consulting the boundary mask.
+Registering a large MR can therefore produce a segment that crosses a
+4GB-aligned address, which the DMA API debug checker reports:
+
+  DMA-API: mlx5_core 0000:08:00.0: mapping sg segment across boundary
+  [start=0x00000002ffe27000] [end=0x000000030020efff]
+  [boundary=0x00000000ffffffff]
+
+The segment is about 4MB long, well below the 2GB maximum, but it spans
+the 12GB (0x300000000) boundary: the upper halves of start and end are
+0x2 and 0x3.
+
+Set the segment boundary mask to ULONG_MAX so the DMA constraints
+declared for the device match what the hardware supports.
+
+Signed-off-by: Yishai Hadas <yishaih@nvidia.com>
+Reviewed-by: Moshe Shemesh <moshe@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Reviewed-by: Daniel Machon <daniel.machon@microchip.com>
+Link: https://patch.msgid.link/20261120081819.2538191-2-tariqt@nvidia.com
+Signed-off-by: Paolo Abeni <pabeni@redhat.com>
+
+drm/i915/gem: Remove iterator and use while loop
+
+Change the main "for" loop into "while" to get rid of obscure
+iterator "i" and use more descriptive name to indicate how many
+pages were already covered. Detect first loop with st->nents.
+
+Signed-off-by: Krzysztof Karas <krzysztof.karas@intel.com>
+Reviewed-by: Andi Shyti <andi.shyti@linux.intel.com>
+Reviewed-by: Sebastian Brzezinka <sebastian.brzezinka@intel.com>
+Signed-off-by: Andi Shyti <andi.shyti@linux.intel.com>
+Link: https://patch.msgid.link/20261109113758.1491891-7-krzysztof.karas@intel.com
+
+drm/i915/gem: Read and shrink memory in a separate function
+
+Continue unloading shmem_sg_alloc_table by placing reading
+folios and shrink call into a new helper.
+Make the loop a bit more reader-friendly by removing iteration
+over a structure and replacing it with inlined instructions.
+
+Signed-off-by: Krzysztof Karas <krzysztof.karas@intel.com>
+Reviewed-by: Andi Shyti <andi.shyti@linux.intel.com>
+Reviewed-by: Sebastian Brzezinka <sebastian.brzezinka@intel.com>
+Signed-off-by: Andi Shyti <andi.shyti@linux.intel.com>
+Link: https://patch.msgid.link/20261109113758.1491891-6-krzysztof.karas@intel.com
+
+drm/i915/gem: Pull out size validation into a separate function
+
+shmem_sg_alloc_table is a very large and hard to read function,
+so reduce the number of operations it is responsible for by
+placing "size" validation and page_count assignment in a new
+helper.
+
+Signed-off-by: Krzysztof Karas <krzysztof.karas@intel.com>
+Reviewed-by: Andi Shyti <andi.shyti@linux.intel.com>
+Reviewed-by: Sebastian Brzezinka <sebastian.brzezinka@intel.com>
+Signed-off-by: Andi Shyti <andi.shyti@linux.intel.com>
+Link: https://patch.msgid.link/20261109113758.1491891-5-krzysztof.karas@intel.com
+
+drm/i915/gem: Free sg table on failure to acquire second folio
+
+We should release folios if the first entry was populated, but
+loop failed before sg advanced (st->nents == 1 && sg == st->sgl).
+
+Fixes: 957ad9a02be6 ("drm/i915/gem: Avoid iterating an empty list")
+Cc: stable@vger.kernel.org
+Signed-off-by: Krzysztof Karas <krzysztof.karas@intel.com>
+Reviewed-by: Andi Shyti <andi.shyti@linux.intel.com>
+Reviewed-by: Sebastian Brzezinka <sebastian.brzezinka@intel.com>
+Signed-off-by: Andi Shyti <andi.shyti@linux.intel.com>
+Link: https://patch.msgid.link/20261109113758.1491891-4-krzysztof.karas@intel.com
+
+drm/i915/gem: Count mapped pages in a folio
+
+Before addition of commit 029ae067431a
+("drm/i915: Fix potential overflow of shmem scatterlist length")
+and after folios were introduced complete folios were always
+allocated, possibly overloading the scatterlist capacity which
+was never truly limited to PAGE_SIZE when requested via
+max_segment. The above commit addressed scatterlist overloading,
+but unintentionally disabled PAGE_SIZE as a valid max_segment
+value and failed to take care of remaining pages from folios
+above max_segment boundary.
+This created a state, where multitude of scatterlists were used
+for the same folio, but never counting enough of its pages to
+jump to the next folio.
+
+Furthermore, current do-while loop goes over the same folio
+multiple times, increasing the refcount each time, and breaks
+get/put symmetry: many shmem_read_folio_gfp() gets and only one
+put in i915_gem_object_put_pages_shmem() per folio.
+
+Track how many pages have already been counted in a folio and
+use that number as an offset on consecutive allocations from the
+same folio to ensure it is fully covered before reading next
+folio.
+
+Fixes: 029ae067431a ("drm/i915: Fix potential overflow of shmem scatterlist length")
+Cc: stable@vger.kernel.org
+Closes: https://gitlab.freedesktop.org/drm/i915/kernel/-/work_items/15816
+Signed-off-by: Krzysztof Karas <krzysztof.karas@intel.com>
+Reviewed-by: Janusz Krzysztofik <janusz.krzysztofik@linux.intel.com>
+Reviewed-by: Sebastian Brzezinka <sebastian.brzezinka@intel.com>
+Reviewed-by: Andi Shyti <andi.shyti@linux.intel.com>
+Signed-off-by: Andi Shyti <andi.shyti@linux.intel.com>
+Link: https://patch.msgid.link/20261109113758.1491891-3-krzysztof.karas@intel.com
+
+drm/i915/shmem: Validate max_segment
+
+There is nothing preventing user of shmem_sg_alloc_table() from
+passing max_segment smaller than PAGE_SIZE, which would result
+in nr_pages = max_segment / PAGE_SIZE == 0 and cause a
+non-terminating loop.
+
+Suggested-by: Janusz Krzysztofik <janusz.krzysztofik@linux.intel.com>
+Suggested-by: Andi Shyti <andi.shyti@kernel.org>
+Signed-off-by: Krzysztof Karas <krzysztof.karas@intel.com>
+Reviewed-by: Andi Shyti <andi.shyti@linux.intel.com>
+Reviewed-by: Sebastian Brzezinka <sebastian.brzezinka@intel.com>
+Signed-off-by: Andi Shyti <andi.shyti@linux.intel.com>
+Link: https://patch.msgid.link/20261109113758.1491891-2-krzysztof.karas@intel.com
+
+pinctrl: sunxi: a733: do not switch the mux to read IRQ lines
+
+The A733 description sets irq_read_needs_mux. When a GPIO used as an
+interrupt is read, sunxi_pinctrl_gpio_get() then switches the pin to
+input and back to SUN4I_FUNC_IRQ, which is function 6. The A733
+interrupt function is 14, so after the first read the pin is left on
+function 6 and its interrupt no longer fires.
+
+On my board this breaks microSD card detection: the PF6
+card-detect line is read at probe, and after that neither removal nor
+insertion of the card is noticed.
+
+The A733 data register reports the pin level while the pin is muxed
+to the interrupt function, so the switch is not needed. The A523 and
+D1 descriptions do not set this flag either. Drop it.
+
+Fixes: 0535bfbfa97b ("pinctrl: sunxi: add support for the Allwinner A733")
+Signed-off-by: Vinicius Pedrosa <vinicius.eduardo.pedrosa@gmail.com>
+Reviewed-by: Andre Przywara <andre.przywara@arm.com>
+Signed-off-by: Linus Walleij <linusw@kernel.org>
+
+ALSA: usb-audio: Limit the unit nesting depth in the mixer parser
+
+parse_audio_unit() and __check_input_term() recurse along the source
+IDs found in the device's descriptors. The unit and terminal bitmaps
+only ensure that no ID is visited twice, so a device can still chain
+all 255 unit IDs. At 176 to 304 bytes of stack per nested unit
+(x86-64, gcc 14) that takes 44 to 76 KB and overflows the 16 KB
+kernel stack while the device is probed.
+
+Stop after 16 nested units and return -EINVAL, which the callers
+already treat as a broken topology: that chain gets no controls and
+the rest of the mixer is still created.  The deepest topology
+documented in mixer_maps.c (SB Extigy) nests 12 units.
+
+__check_input_term() nests at most once per call, so counting its
+calls since check_input_term() gives the depth.
+
+Signed-off-by: Yannick Müller <mail@ynnk.dev>
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+Link: https://patch.msgid.link/20261124132551.137134-3-mail@ynnk.dev
+
+ALSA: usb-audio: Limit the depth of the clock topology walk
+
+__uac_clock_find_source() recurses through clock selectors and
+multipliers using entity IDs from the device's descriptors. The
+visited bitmap stops loops, but a device can still chain up to 255
+distinct clock entities. At about 96 bytes of stack per nested call
+(x86-64, gcc 14) that is roughly 24 KB on a 16 KB kernel stack, so
+a device with crafted descriptors can overflow it.
+
+Pass the nesting depth down and fail with -EINVAL beyond 16 levels.
+
+Signed-off-by: Yannick Müller <mail@ynnk.dev>
+Fixes: 79f920fbff56 ("ALSA: usb-audio: parse clock topology of UAC2 devices")
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+Link: https://patch.msgid.link/20261124132551.137134-2-mail@ynnk.dev
+
+ALSA: hda/realtek: Add quirk for Infinix BL51A7H
+
+The Infinix BL51A7H (Realtek ALC233, SSID 2782:a24a) has its internal
+speakers wired to pin 0x1b, but the BIOS pin configuration reports the
+speaker on 0x14 and leaves 0x1b disabled.  As a result the analog
+output is silent.
+
+Apply the existing ALC233_FIXUP_MEDION_MTL_SPK quirk, which maps pin
+0x1b as an internal speaker.  The same quirk is already used for the
+related Colorful L1 Plus (2782:a248) and Medion E15443 (2782:4900).
+
+Tested on the Infinix BL51A7H: the internal speakers work after the
+quirk.
+
+Signed-off-by: sandrees2007-ctrl <sandrees2007@gmail.com>
+Link: https://patch.msgid.link/20261124132641.79890-1-sandrees2007@gmail.com
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+ALSA: emu10k1: Remove orphaned snd_emu10k1_memhdr_init() prototype
+
+snd_emu10k1_memhdr_init() has no implementation in the tree. Remove its
+orphaned function prototype from emu10k1_synth_local.h.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+Link: https://patch.msgid.link/20261124195704.41649-6-amade@asmblr.net
+
+ALSA: sb8: Remove orphaned PCM open/close function prototypes
+
+sb8_main.c uses static snd_sb8_open() and snd_sb8_close() callbacks for
+both playback and capture, while snd_sb8_playback_open(),
+snd_sb8_capture_open(), snd_sb8_playback_close() and
+snd_sb8_capture_close() are not defined anywhere. Remove their orphaned
+prototypes from include/sound/sb.h.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+Link: https://patch.msgid.link/20261124195704.41649-5-amade@asmblr.net
+
+ALSA: gus: Remove orphaned snd_gf1_mem_free_owner() prototype
+
+snd_gf1_mem_free_owner() has no implementation in the tree. Remove its
+orphaned function prototype from include/sound/gus.h.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+Link: https://patch.msgid.link/20261124195704.41649-4-amade@asmblr.net
+
+ALSA: hda: Remove orphaned snd_hda_get_codec_name() prototype
+
+snd_hda_get_codec_name() was replaced by static get_codec_name() in
+commit f44ac8378d3d ("ALSA: hda - Allocate name string of each codec"),
+leaving behind an unused prototype in hda_codec.h. Remove it.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+Link: https://patch.msgid.link/20261124195704.41649-3-amade@asmblr.net
+
+ALSA: hda: Remove orphaned function prototypes from hda_local.h
+
+snd_hda_schedule_power_save() was never implemented, and
+snd_print_channel_allocation() was renamed to
+snd_hdac_print_channel_allocation() in commit bb63f726f98b ("ALSA: hda -
+Use snd_hdac namespace prefix for chmap exported APIs"). Remove both
+orphaned prototypes from hda_local.h.
+
+Signed-off-by: Amadeusz Sławiński <amade@asmblr.net>
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+Link: https://patch.msgid.link/20261124195704.41649-2-amade@asmblr.net
+
+xfs: recheck direct write alignment after write checks
+
+A direct write to a reflinked file on XFS can expose stale disk contents
+if O_APPEND or RLIMIT_FSIZE leaves it sector aligned but not block
+aligned.
+
+A direct write cannot fill only a part of a shared block, so XFS does
+such a write through the page cache. xfs_file_dio_write() decides that
+from the range that the caller passed. But O_APPEND and RLIMIT_FSIZE
+change the range later, in xfs_file_write_checks():
+
+    block size 4096, i_size 4608, O_APPEND, block 1 is shared
+    checked:        0 to 4095, block aligned
+    written:        4608 to 8703
+    new COW block:  4096 to 8191
+    never written:  4096 to 4607
+
+The fix used here is to check the alignment again once the range is
+final, and to start over on the unaligned path if it no longer holds. A
+zoned file now falls back to buffered I/O ahead of that path.
+
+Fixes: 0613f16cd201 ("xfs: implement CoW for directio writes")
+Fixes: 3c68d44a2b49 ("xfs: allocate direct I/O COW blocks in iomap_begin")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+fs: validate atomic writes after O_APPEND and limits
+
+An RWF_ATOMIC write on XFS with reflink can expose stale disk contents
+if O_APPEND or RLIMIT_FSIZE leaves it sector aligned but not block
+aligned.
+
+XFS and ext4 call generic_atomic_write_valid() on the range that the
+caller passed. But generic_write_checks() changes the range later:
+O_APPEND moves the position, and RLIMIT_FSIZE cuts the length. XFS can
+then fill only a part of a new block, and still map the whole block into
+the file:
+
+    block size 4096, i_size 512, O_APPEND
+    validated:        0 to 4095
+    written:          512 to 4607
+    new blocks:       0 to 8191
+    stale below EOF:  0 to 511
+
+The fix used here is to validate an atomic write in
+generic_write_checks(), after its range is final, and to refuse one that
+was cut. XFS no longer picks the path of an atomic write by the
+alignment of the range that the caller passed.
+
+Fixes: f096207d3276 ("xfs: Validate atomic writes")
+Fixes: 43c696f9d094 ("ext4: Check for atomic writes support in write iter")
+Signed-off-by: Chris Mason <mason@kernel.org>
+Reviewed-by: Tal Zussman <tz2294@columbia.edu>
+Reviewed-by: Jan Kara <jack@suse.cz>
+Acked-by: Christian Brauner <brauner@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+drm/i915: use local __VLV_DISPLAY_BASE for i915 registers
+
+Avoid including intel_display_reg_defs.h just for VLV_DISPLAY_BASE. It's
+not great to have multiple definitions, but for now just break the
+dependency.
+
+Cc: Ville Syrjälä <ville.syrjala@linux.intel.com>
+Reviewed-by: Ville Syrjälä <ville.syrjala@linux.intel.com>
+Link: https://patch.msgid.link/20261124133156.1504267-1-jani.nikula@intel.com
+Signed-off-by: Jani Nikula <jani.nikula@intel.com>
+
+drm/msm/a6xx: Protect the 0x1c800-0x1e7ff GMU range on A620 and A650
+
+No protect entry covers the range from 0x1c800 to 0x1e7ff: the entry
+at 0x1a800 ends at 0x1c7ff and the next one starts at 0x1f400. The range
+holds GMU registers, among them GMU_NMI_CONTROL_STATUS (0x1cbf0),
+GMU_BOOT_SLUMBER_OPTION (0x1cbf8), the GX and MX vote indexes (0x1cbf9,
+0x1cbfa), the DCVS option, setting and return registers (0x1cbfc to
+0x1cbff) and GMU_CORE_FW_VERSION (0x1d3f8), see a6xx_gmu.xml.
+
+Add the range as no read/write to the A650 protect list, which A620 and
+A650 share, so that these registers are reserved as well. This follows
+Konrad Dybcio's suggestion; the downstream kgsl protect table of the
+OnePlus Nord (a620_protected_regs) has no entry for this range, so there
+is no downstream reference for it.
+
+The list is also used by A621, A623, A702 and A704, which I could not
+test. Tested on A620 only (OnePlus Nord, a 7.3 based tree): a Vulkan
+workload ran across GPU frequency changes without protect, fault or GMU
+errors. A write into the range being rejected was not tested.
+
+Suggested-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Signed-off-by: Ishu Brar <patches@brar.si>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Patchwork: https://patchwork.freedesktop.org/patch/763335/
+Message-ID: <20261027-adreno-a620-v4-5-b0095e028c76@brar.si>
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+
+drm/msm: Report primary minor index as gpu_mem_total gpu_id
+
+Both gpu_mem_total emissions hardcode gpu_id 0, so events from multiple
+GPUs are indistinguishable. Report dev->primary->index instead, as xe
+already does in commit ce3d39fae3d3 ("drm/xe/bo: add GPU memory trace
+points").
+
+Signed-off-by: Shixiong Ou <oushixiong@kylinos.cn>
+Patchwork: https://patchwork.freedesktop.org/patch/762525/
+Message-ID: <20261023072644.542364-1-oushixiong1025@163.com>
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+
+arm64: zynqmp: dts: Add RTC clock nodes for ZynqMP
+
+Add fixed RTC clock nodes at 32.768 kHz for ZynqMP. The RTC driver uses
+this clock to calculate the calibration value, replacing the deprecated
+calibration device tree property.
+
+Signed-off-by: Harini T <harini.t@amd.com>
+Link: https://patch.msgid.link/e660f7ed31d0e605ede493941cb2d18ba34fd7b0.1795098007.git.michal.simek@amd.com
+Signed-off-by: Michal Simek <michal.simek@amd.com>
+
+arm64: zynqmp: dts: Drop incorrect #phy-cells from eth phy on KD240-revA
+
+The #phy-cells property is meant for generic PHY providers
+(Documentation/devicetree/bindings/phy/phy-bindings.txt) and is not a
+valid property for ethernet-phy nodes.
+
+Link: https://patch.msgid.link/c3cca9923c2cb23ed17970f7ca12d597a7027142.1795097431.git.michal.simek@amd.com
+Signed-off-by: Michal Simek <michal.simek@amd.com>
+
+arm64: versal-net: Add SysMon and thermal zone
+
+Describe the System Monitor (SysMon) block in the PMC, which provides
+on-chip voltage and temperature monitoring, and use its device
+temperature channel as the sensor for a thermal zone.
+
+SysMon channel 0 is the current maximum temperature across all active
+satellites.
+
+The thermal zone has a critical trip at 125C. Passive trips and cooling
+maps, voltage channels and per-satellite temperature channels depend on
+the design and are left to board files.
+
+SysMon availability depends on the design configuration, and it may not
+be accessible over MMIO, so the SysMon node is disabled by default.
+Boards that use it enable it.
+
+Signed-off-by: Amit Kumar Mahapatra <amit.kumar-mahapatra@amd.com>
+Link: https://patch.msgid.link/20261119054418.3740755-1-amit.kumar-mahapatra@amd.com
+Signed-off-by: Michal Simek <michal.simek@amd.com>
+
+ALSA: core: Reject zero major number
+
+Reject a zero major number before calling register_chrdev(),
+as ALSA expects a fixed major number.
+
+Remove the redundant major variable and use snd_major
+directly with module_param_named().
+
+Keep a separate configured card limit for automatic
+module loading, as snd_ecards_limit may increase at
+runtime when cards are registered at higher indices.
+
+Update device number creation and character device
+registration and unregistration to use snd_major.
+
+Signed-off-by: Sreeraj S Kurup <sreekuttan2156239@gmail.com>
+Link: https://patch.msgid.link/20261125093538.4974-1-sreekuttan2156239@gmail.com
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+ALSA: pcm: Cover buffer access gate in all read/write ioctls
+
+We haven't applied the buffer access gate in interleaved read/write
+because it doesn't involve with the runtime attribute access before
+the actual snd_pcm_lib_read/write calls.  However, there can be a
+slight race during those ioctls between the PCM state check and
+read/write calls, which may trigger a kernel WARNING() for the NULL
+runtime->dma_area check in pcm_sanity_check().
+
+For addressing it, in this patch, all callers of __snd_pcm_lib_xfer()
+are changed to take the buffer access get via SND_PCM_BUFFER_ACQUIRE()
+call for avoiding the unexpected PCM state change during the whole
+operation.  Some inline helpers imply the runtime->buffer_access
+gating, so the definitions of SND_PCM_BUFFER_ACQUIRE() & co are moved
+to the standard pcm.h now (so that the usage outside sound/* can work
+e.g. for USB gadget audio driver).
+
+Meanwhile, this change makes the snd_pcm_buffer_access_get() and
+_put() calls in __snd_pcm_lib_xfer() superfluous, so those are
+dropped, too.
+
+Link: https://patch.msgid.link/20261125101035.1754568-1-tiwai@suse.de
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+drm/msm/a8xx: Add missing preempt_record_size
+
+Somehow this got overlooked, and Glymur/Mahua were falling back to the
+default 4MB.  Which is way too small for the amount of GMEM on these
+devices, causing faults in cases where preemption needs to save GMEM
+contents.
+
+Reported-by: Connor Abbott <cwabbott0@gmail.com>
+Fixes: 7fad33097e67 ("drm/msm/a6xx: Enable Preemption on X2-85")
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Akhil P Oommen <akhilpo@oss.qualcomm.com>
+Patchwork: https://patchwork.freedesktop.org/patch/772210/
+Message-ID: <20261123181306.420017-1-robin.clark@oss.qualcomm.com>
+
+RDMA/siw: Reject opcodes a user send queue may not use
+
+A user QP's send queue is mapped into the process, and
+siw_activate_tx_from_sq() only checks that an SQE's opcode is below
+SIW_NUM_OPCODES. siw-abi.h marks SIW_OP_INVAL_STAG and SIW_OP_REG_MR as
+valid for in-kernel clients only, but a user process can still post
+them. For SIW_OP_REG_MR, siw_fastreg_mr() then uses the user supplied
+base_mr value as a kernel pointer to a struct ib_mr.
+
+The uverbs device is mode 0666, so once an administrator has created a
+siw device any local user can trigger this. With an unmapped base_mr,
+as an unprivileged user under KASAN:
+
+  Oops: general protection fault, probably for non-canonical address 0xe000042828282002: 0000 [#1] SMP KASAN NOPTI
+  KASAN: probably user-memory-access in range [0x0000414141410010-0x0000414141410017]
+  CPU: 1 UID: 65534 PID: 116 Comm: siw003 Not tainted 7.4.0-rc3-gaebb72744764 #16 PREEMPT(lazy)
+  Hardware name: QEMU Ubuntu 24.04 PC v2 (i440FX + PIIX, arch_caps fix, 1996), BIOS 1.16.3-debian-1.16.3-2 04/01/2014
+  RIP: 0010:siw_qp_sq_process+0x38b/0x3c10
+  Code: 0f 85 fe 36 00 00 8b b5 8c 02 00 00 48 85 db 0f 84 15 26 00 00 48 b8 00 00 00 00 00 fc ff df 48 8d 7b 14 48 89 fa 48 c1 ea 03 <0f> b6 14 02 48 89 f8 83 e0 07 83 c0 03 38 d0 7c 08 84 d2 0f 85 d9
+  RSP: 0018:ff1100000559f860 EFLAGS: 00000203
+  RAX: dffffc0000000000 RBX: 0000414141410000 RCX: ffffffff98233fb5
+  RDX: 0000082828282002 RSI: 0000000093e50e00 RDI: 0000414141410014
+  RBP: ff11000005786000 R08: 0000000000000001 R09: 000000000000000b
+  R10: 0000000000000000 R11: 00000000c8f9259d R12: ff110000057df400
+  R13: dffffc0000000000 R14: ff1100000565a000 R15: ff1100000578628c
+  FS:  00007f1b60b7d740(0000) GS:ff110000caf2e000(0000) knlGS:0000000000000000
+  CS:  0010 DS: 0000 ES: 0000 CR0: 0000000080050033
+  CR2: e000042828282002 CR3: 0000000005732000 CR4: 0000000000751ef0
+  PKRU: 55555554
+  Call Trace:
+   <TASK>
+   ? __pfx_siw_qp_sq_process+0x10/0x10
+   ? siw_activate_tx_from_sq+0x865/0xc20
+   siw_post_send+0xecf/0x20b0
+   ? kasan_save_track+0x14/0x30
+   ? uverbs_try_lock_object+0x51/0xa0
+   ? rdma_lookup_get_uobject+0x1ea/0x360
+   ? __pfx_siw_post_send+0x10/0x10
+   ib_uverbs_post_send+0xf28/0x1610
+   ? nbcon_get_cpu_emergency_nesting+0x5/0x30
+   ? __pfx_ib_uverbs_post_send+0x10/0x10
+   ? __pfx__raw_spin_lock_irqsave+0x10/0x10
+   ib_uverbs_write+0x899/0xd30
+   ? __pfx_ldsem_down_read+0x10/0x10
+   ? __pfx_ib_uverbs_write+0x10/0x10
+   ? _raw_spin_lock_irqsave+0x86/0xe0
+   ? __pfx__raw_spin_lock_irqsave+0x10/0x10
+   ? mutex_unlock+0x7b/0xd0
+   ? file_tty_write.isra.0+0x4f8/0x8f0
+   ? selinux_file_permission+0x373/0x540
+   vfs_write+0x227/0xcd0
+   ? do_sys_openat2+0xd1/0x170
+   ? kmem_cache_free+0xba/0x3a0
+   ? __pfx_vfs_write+0x10/0x10
+   ? __pfx_do_sys_openat2+0x10/0x10
+   ? fdget_pos+0x53/0x4b0
+   ksys_write+0x17c/0x1c0
+   ? __pfx_ksys_write+0x10/0x10
+   ? __hrtimer_rearm_deferred+0x156/0x450
+   do_syscall_64+0xdf/0x4c0
+   entry_SYSCALL_64_after_hwframe+0x77/0x7f
+  RIP: 0033:0x7f1b60d4f574
+  Code: c7 00 16 00 00 00 b8 ff ff ff ff c3 66 2e 0f 1f 84 00 00 00 00 00 f3 0f 1e fa 80 3d d5 ea 0e 00 00 74 13 b8 01 00 00 00 0f 05 <48> 3d 00 f0 ff ff 77 54 c3 0f 1f 00 55 48 89 e5 48 83 ec 20 48 89
+  RSP: 002b:00007fffd2b4e098 EFLAGS: 00000202 ORIG_RAX: 0000000000000001
+  RAX: ffffffffffffffda RBX: 000055859422a180 RCX: 00007f1b60d4f574
+  RDX: 0000000000000020 RSI: 000055859422a238 RDI: 0000000000000004
+  RBP: 000055856deca0d4 R08: 0000000000000078 R09: 0000000000000000
+  R10: 0000000000000000 R11: 0000000000000202 R12: 000055859422a180
+  R13: 00007f1b60b7d6b8 R14: 000055859422a000 R15: 000055859422a0c0
+   </TASK>
+  Modules linked in:
+  ---[ end trace 0000000000000000 ]---
+  RIP: 0010:siw_qp_sq_process+0x38b/0x3c10
+  Code: 0f 85 fe 36 00 00 8b b5 8c 02 00 00 48 85 db 0f 84 15 26 00 00 48 b8 00 00 00 00 00 fc ff df 48 8d 7b 14 48 89 fa 48 c1 ea 03 <0f> b6 14 02 48 89 f8 83 e0 07 83 c0 03 38 d0 7c 08 84 d2 0f 85 d9
+  RSP: 0018:ff1100000559f860 EFLAGS: 00000203
+  RAX: dffffc0000000000 RBX: 0000414141410000 RCX: ffffffff98233fb5
+  RDX: 0000082828282002 RSI: 0000000093e50e00 RDI: 0000414141410014
+  RBP: ff11000005786000 R08: 0000000000000001 R09: 000000000000000b
+  R10: 0000000000000000 R11: 00000000c8f9259d R12: ff110000057df400
+  R13: dffffc0000000000 R14: ff1100000565a000 R15: ff1100000578628c
+  FS:  00007f1b60b7d740(0000) GS:ff110000caf2e000(0000) knlGS:0000000000000000
+  CS:  0010 DS: 0000 ES: 0000 CR0: 0000000080050033
+  CR2: e000042828282002 CR3: 0000000005732000 CR4: 0000000000751ef0
+  PKRU: 55555554
+
+The task is killed. When its files are closed on exit, uverbs warns:
+
+  ------------[ cut here ]------------
+  WARNING: drivers/infiniband/core/rdma_core.c:956 at __uverbs_cleanup_ufile+0x2cc/0x390, CPU#0: siw003/116
+  Modules linked in:
+  CPU: 0 UID: 65534 PID: 116 Comm: siw003 Tainted: G      D             7.4.0-rc3-gaebb72744764 #16 PREEMPT(lazy)
+  Tainted: [D]=DIE
+  Hardware name: QEMU Ubuntu 24.04 PC v2 (i440FX + PIIX, arch_caps fix, 1996), BIOS 1.16.3-debian-1.16.3-2 04/01/2014
+  RIP: 0010:__uverbs_cleanup_ufile+0x2cc/0x390
+  Code: 00 65 48 2b 05 3d a0 a0 03 0f 85 ca 00 00 00 8b 44 24 04 48 81 c4 f8 00 00 00 5b 5d 41 5c 41 5d 41 5e 41 5f c3 cc cc cc cc 90 <0f> 0b 90 e9 3a ff ff ff 48 b8 00 00 00 00 00 fc ff df 4c 89 ea 48
+  RSP: 0018:ff1100000559fb38 EFLAGS: 00000202
+  RAX: 0000000000000001 RBX: ff1100000575b640 RCX: ffffffff981e7f19
+  RDX: 00000000ffffffff RSI: 0000000000000004 RDI: ff1100000575b640
+  RBP: dffffc0000000000 R08: 0000000000000001 R09: ffe21c0000aeb6c8
+  R10: ff1100000575b643 R11: 00000000846d9113 R12: 0000000000000001
+  R13: ff1100000575bd70 R14: ff1100000575b600 R15: ff1100000575b700
+  FS:  0000000000000000(0000) GS:ff110000cae2e000(0000) knlGS:0000000000000000
+  CS:  0010 DS: 0000 ES: 0000 CR0: 0000000080050033
+  CR2: 000055859422a0b8 CR3: 0000000074c72000 CR4: 0000000000751ef0
+  PKRU: 55555554
+  Call Trace:
+   <TASK>
+   ? __pfx___uverbs_cleanup_ufile+0x10/0x10
+   ? __pfx_down_write+0x10/0x10
+   uverbs_destroy_ufile_hw+0x6d/0x260
+   ib_uverbs_close+0x46/0x270
+   __fput+0x2f8/0x9e0
+   fput_close_sync+0xe2/0x190
+   ? __pfx_fput_close_sync+0x10/0x10
+   filp_close_sync+0x18/0x30
+   put_files_struct+0x181/0x310
+   do_exit+0x6ab/0x25f0
+   ? ksys_write+0x17c/0x1c0
+   ? __pfx_do_exit+0x10/0x10
+   ? __hrtimer_rearm_deferred+0x156/0x450
+   make_task_dead+0xf2/0x2a0
+   rewind_stack_and_make_dead+0x16/0x20
+  RIP: 0033:0x7f1b60d4f574
+  Code: Unable to access opcode bytes at 0x7f1b60d4f54a.
+  RSP: 002b:00007fffd2b4e098 EFLAGS: 00000202 ORIG_RAX: 0000000000000001
+  RAX: ffffffffffffffda RBX: 000055859422a180 RCX: 00007f1b60d4f574
+  RDX: 0000000000000020 RSI: 000055859422a238 RDI: 0000000000000004
+  RBP: 000055856deca0d4 R08: 0000000000000078 R09: 0000000000000000
+  R10: 0000000000000000 R11: 0000000000000202 R12: 000055859422a180
+  R13: 00007f1b60b7d6b8 R14: 000055859422a000 R15: 000055859422a0c0
+   </TASK>
+  ---[ end trace 0000000000000000 ]---
+
+The exit never finishes. Thirty seconds later, sysrq-w shows the task
+blocked in siw_destroy_qp():
+
+  task:siw003          state:D stack:25848 pid:116   tgid:116   ppid:93     task_flags:0x40010c flags:0x00080801
+  Call Trace:
+   <TASK>
+   __schedule+0x18da/0x4c00
+   ? __pfx___schedule+0x10/0x10
+   schedule+0x70/0x1f0
+   schedule_preempt_disabled+0x11/0x20
+   rwsem_down_write_slowpath+0x47c/0x13a0
+   ? make_task_dead+0xf2/0x2a0
+   ? __pfx_rwsem_down_write_slowpath+0x10/0x10
+   down_write+0x10b/0x130
+   ? __pfx_down_write+0x10/0x10
+   ? siw_destroy_qp+0x1a3/0x410
+   ? kfree+0x121/0x390
+   siw_destroy_qp+0x1b2/0x410
+   ? __pfx_siw_destroy_qp+0x10/0x10
+   ? __pfx___wait_for_common+0x10/0x10
+   ? complete+0x1d/0x230
+   ib_destroy_qp_user+0x30f/0x4f0
+   ? __pfx_ib_destroy_qp_user+0x10/0x10
+   ? handle_bug+0x11c/0x2a0
+   uverbs_free_qp+0x7c/0x150
+   destroy_hw_idr_uobject+0x7e/0x130
+   uverbs_destroy_uobject+0xdf/0x770
+   __uverbs_cleanup_ufile+0x18b/0x390
+   ? __pfx___uverbs_cleanup_ufile+0x10/0x10
+   ? __pfx_down_write+0x10/0x10
+   uverbs_destroy_ufile_hw+0x6d/0x260
+   ib_uverbs_close+0x46/0x270
+   __fput+0x2f8/0x9e0
+   fput_close_sync+0xe2/0x190
+   ? __pfx_fput_close_sync+0x10/0x10
+   filp_close_sync+0x18/0x30
+   put_files_struct+0x181/0x310
+   do_exit+0x6ab/0x25f0
+   ? ksys_write+0x17c/0x1c0
+   ? __pfx_do_exit+0x10/0x10
+   ? __hrtimer_rearm_deferred+0x156/0x450
+   make_task_dead+0xf2/0x2a0
+   rewind_stack_and_make_dead+0x16/0x20
+  RIP: 0033:0x7f1b60d4f574
+  RSP: 002b:00007fffd2b4e098 EFLAGS: 00000202 ORIG_RAX: 0000000000000001
+  RAX: ffffffffffffffda RBX: 000055859422a180 RCX: 00007f1b60d4f574
+  RDX: 0000000000000020 RSI: 000055859422a238 RDI: 0000000000000004
+  RBP: 000055856deca0d4 R08: 0000000000000078 R09: 0000000000000000
+  R10: 0000000000000000 R11: 0000000000000202 R12: 000055859422a180
+  R13: 00007f1b60b7d6b8 R14: 000055859422a000 R15: 000055859422a0c0
+   </TASK>
+
+Posting an unsupported atomic or SIW_OP_RECEIVE instead hits the
+WARN(1, "undefined WQE type") in siw_qp_sq_process() and leaves the
+memory region named in the SQE pinned after the process exits.
+
+No opcode from SIW_OP_FETCH_AND_ADD up is valid on a user send queue,
+so reject them all.
+
+The issue was found by Claude Opus 5.5 running Quality Playbook, an
+LLM-driven code review tool:
+https://github.com/andrewstellman/quality-playbook
+The fix and this changelog were drafted with the same tool and reviewed
+by me.
+
+Fixes: f29dd55b0236 ("rdma/siw: queue pair methods")
+Signed-off-by: Andrew Stellman <astellman@stellman-greene.com>
+Link: https://patch.msgid.link/20261120140605.62810-1-astellman@stellman-greene.com
+Acked-by: Bernard Metzler <bernard.metzler@linux.dev>
+Signed-off-by: Leon Romanovsky <leon@kernel.org>

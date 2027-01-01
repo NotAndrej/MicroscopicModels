@@ -1,0 +1,4105 @@
+drm/amd/display: Fix zero dlg_reg write to program_ext_vblank
+
+[why]
+fix some non initialized reg_offset
+allow z8_only to program_ext_vblank
+
+[CLEANED]
+for dml2.1, dlg_reg moved inside hubp_reg
+add current_compbuf_size check ensure HW state reached.
+
+Partial application: DCN42 register-list additions only.
+
+Fixes: 0a5e0416e191 ("drm/amd/display: Add DCN42B code to DC")
+Fixes: 002f32db0d42 ("drm/amd/display: Fix dcn401_optimize_bandwidth")
+Signed-off-by: Charlene Liu <Charlene.Liu@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Dmytro Laktyushkin <dmytro.laktyushkin@amd.com>
+Reviewed-by: Leo Chen <leo.chen@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Attach blend mode property for alpha planes
+
+[Why & How]
+drm_mode_config_validate() warns when a plane exposes an alpha-capable
+pixel format without a blend_mode_property. amdgpu DM only created that
+property for overlay planes, so PRIMARY and CURSOR triggered the warning
+on every probe and reload in kernel 7.2.
+
+Create the blend mode property for every plane that advertises an alpha
+format. Keep overlay-only alpha_property. Cursor advertises only
+pre-multiplied blend mode because native cursor programming is
+pre-multiplied.
+
+Assisted-by: Cursor:Claude-Opus-4.8
+Signed-off-by: Ray Wu <ray.wu@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Sun peng (Leo) Li <sunpeng.li@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+perf test uprobe_from_different_cu: Scope probe name to PID
+
+'perf probe' names the event after the function and binary, so concurrent
+runs, as with 'perf test -r3', all add probe_testfile:foo and all but one
+fail with 'event "foo" already exists'. Name the event foo_$$.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf test: Remove exclusive tag from 'perf trace' tests
+
+Now it's safe to run multiple 'perf trace' commands at the same time.
+
+Let's make them non-exclusive so that they can run in parallel.
+
+  $ sudo perf test 'perf trace'
+  113: Check open filename arg using perf trace + vfs_getname          : Skip
+  114: perf trace enum augmentation tests                              : Ok
+  115: perf trace BTF general tests                                    : Ok
+  116: perf trace exit race                                            : Ok
+  117: perf trace record and replay                                    : Ok
+  118: perf trace summary                                              : Ok
+
+[ irogers: Keep trace+probe_vfs_getname.sh exclusive, as without BPF every
+  'perf trace' opens its probe:vfs_getname* probe. ]
+
+Signed-off-by: Namhyung Kim <namhyung@kernel.org>
+Link: https://lore.kernel.org/r/20250814071754.193265-6-namhyung@kernel.org
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf test trace_btf_general: Drop --max-events=1 and make non-exclusive
+
+With --max-events=1 an unrelated event can end perf trace before the
+command's syscall is seen. Trace the whole command and grep for the
+expected line, as trace_btf_enum.sh does, and remove the exclusive tag.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf test trace_summary: Improve error diagnostics
+
+On a mismatch print the command, the match count, the matching lines and
+the end of the output.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf test record+probe_libc_inet_pton: Scope event to PID and make non-exclusive
+
+Scope the uprobe name to the pid, retry adding and deleting it as
+concurrent uprobe_events writes can fail with EBUSY, and delete it from
+an exit trap. Create the temporary files with mktemp rather than reserving
+names with mktemp -u. Remove the exclusive tag.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf test probe_vfs_getname: Scope probe name to PID and make non-exclusive
+
+The fixed vfs_getname probe name collides between parallel tests, and the
+cleanup deletes every probe:vfs_getname* probe. Name the probe
+getname_flags_$$, match it exactly, and remove it from an exit trap. Not
+starting with vfs_getname also stops perf trace, which opens every
+probe:vfs_getname* event, from pinning it.
+
+Remove the exclusive tag from probe_vfs_getname.sh and
+record+script_probe_vfs_getname.sh. trace+probe_vfs_getname.sh needs perf
+trace to find its probe, so it uses vfs_getname_$$ and stays exclusive.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf test common: Only disable probes in clear_all_probes
+
+Writing 0 to events/enable disables every tracepoint, breaking perf
+sessions running in parallel. Disable just the kprobes and uprobes, an
+enabled one would make clearing kprobe_events or uprobe_events fail with
+EBUSY.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf trace: Add an option to disable syscall augmentation
+
+'perf trace' falls back to the raw_syscalls tracepoints, filtering in user
+space, when the augmentation BPF programs can't be loaded.
+
+Add --no-syscall-augment to use that path even when they can, so both
+can be tested.
+
+Suggest it when tasks are lost, as the tracepoints' per-task events
+don't limit how many tasks are traced.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf trace: Remove unused code
+
+Now syscall init for augmented arguments is simplified.  Let's get rid
+of dead code.
+
+Reviewed-by: Aaron Tomlin <atomlin@atomlin.com>
+Signed-off-by: Namhyung Kim <namhyung@kernel.org>
+Link: https://lore.kernel.org/r/20250814071754.193265-5-namhyung@kernel.org
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+arm64/fpsimd: signal: Forbid non-streaming SVE payload on SME-only systems
+
+When system_supports_sme() is true but system_supports_sve() is false,
+restoring a specifically crafted SVE signal context can result in the
+task erroneously having non-streaming SVE state. Subsequent attempts to
+manipulate the task's FPSIMD/SVE/SME state can result in a variety of
+problems, including fatal EL1 UNDEFs.
+
+In such configurations, the kernel always creates an SVE signal context
+when delivering a signal, and this can only be in one of two states:
+
+(1) SVE_SIG_FLAG_SM is set, and an SVE payload is present containing
+    streaming mode SVE state. The recorded VL is the task's live
+    streaming VL.
+
+(2) SVE_SIG_FLAG_SM is clear, and an SVE payload is not present. The
+    FPSIMD context contains the non-streaming mode FPSIMD state. The
+    recorded VL is 0.
+
+Currently restore_sve_fpsimd_context() correctly rejects cases where
+SVE_SIG_FLAG_SM is set and an SVE payload is not present, but fails to
+reject cases where SVE_SIG_FLAG_SM is clear and an SVE payload is
+present. Consequently, restore_sve_fpsimd_context() can place the task
+in a state where it has non-streaming SVE state even when this is not
+supported by HW.
+
+For example, this can cause a later EL1 UNDEF when the kernel attempts to
+restore the task's ZCR_EL1 value:
+
+| # ./sme-sigcontext-to-sve
+| Internal error: Oops - Undefined instruction: 0000000002000000 [#1]  SMP
+| Modules linked in:
+| CPU: 0 UID: 0 PID: 131 Comm: sme-sigcontext- Not tainted 7.3.0-rc1 #1 PREEMPT
+| Hardware name: linux,dummy-virt (DT)
+| pstate: 61402009 (nZCv daif +PAN -UAO -TCO +DIT -SSBS BTYPE=--)
+| pc : fpsimd_restore_current_state+0x258/0x458
+| lr : exit_to_user_mode_loop+0xb8/0x188
+| sp : ffff80008056be40
+| x29: ffff80008056be40 x28: fff00000c1670000 x27: 0000000000000000
+| x26: 0000000000000000 x25: 0000000000000000 x24: 0000000000000000
+| x23: ffff80008056bec0 x22: 0000000000000008 x21: 0000000000000040
+| x20: 0000000000000081 x19: 0000000008800010 x18: 0000000000000000
+| x17: 0000fffffd412570 x16: 0000000000001000 x15: 0000fffffd4123b0
+| x14: 0000fffffd412780 x13: 0000fffffd412be8 x12: 0000000047435300
+| x11: 0000fffffd412570 x10: 0000000000000000 x9 : 0000000045585401
+| x8 : fff00000c18a6c44 x7 : 0000000000000000 x6 : 0000000000000002
+| x5 : 0000000000000002 x4 : ffff800080568000 x3 : 0000000000000001
+| x2 : 0000000008800010 x1 : fff00000c1670000 x0 : 0000000008800000
+| Call trace:
+|  fpsimd_restore_current_state+0x258/0x458 (P)
+|  exit_to_user_mode_loop+0xb8/0x188
+|  el0_svc+0x1cc/0x1d0
+|  el0t_64_sync_handler+0xa0/0xe4
+|  el0t_64_sync+0x198/0x19c
+| Code: d5384101 f9400020 53175c03 36b80de0 (d5381202)
+| ---[ end trace 0000000000000000 ]---
+| Kernel panic - not syncing: Oops - Undefined instruction: Fatal exception in interrupt
+| Kernel Offset: 0x291fb1000000 from 0xffff800080000000
+| PHYS_OFFSET: 0x40000000
+| CPU features: 0x0,00000000,0052802f,ffb88f43,3afcf73f
+| Memory Limit: none
+
+Rework restore_sve_fpsimd_context() to reject cases where
+SVE_SIG_FLAG_SM is clear and an SVE payload is not present. As
+parse_user_sigframe() rejects SVE signal frames when neither SVE nor SME
+are supported, it isn't necessary for restore_sve_fpsimd_context() to
+handle the case where neither are supported.
+
+Fixes: 7dde62f0687c  ("arm64/signal: Always accept SVE signal frames on SME only systems")
+Signed-off-by: Mark Rutland <mark.rutland@arm.com>
+Reviewed-by: Mark Brown <broonie@kernel.org>
+Cc: Catalin Marinas <catalin.marinas@arm.com>
+Cc: Will Deacon <will@kernel.org>
+Cc: stable@vger.kernel.org
+Signed-off-by: Will Deacon <will@kernel.org>
+
+perf trace: Do not return 0 from syscall tracepoint BPF
+
+Howard reported that returning 0 from the BPF resulted in affecting
+global syscall tracepoint handling.  What we want to do is just to drop
+syscall output in the current perf session.  So we need a different
+approach.
+
+Currently perf trace uses bpf-output event for augmented arguments and
+raw_syscalls:sys_{enter,exit} tracepoint events for normal arguments.
+But I think we can just use bpf-output in both cases and drop the trace
+point events.
+
+Then it needs to distinguish bpf-output data if it's for enter or exit.
+Repurpose struct trace_entry.type which is common in both syscall entry
+and exit tracepoints.
+
+[ irogers: Use the local syscall_{enter,exit}_args, always return 1 from
+  augmented__output(), output the unaugmented args when the perf_event_open
+  augmenter fails, dispatch from a trace__bpf_output() handler, add a
+  per-task tracking event and keep excluding kernel callchains. ]
+
+Closes: https://lore.kernel.org/r/20250529065537.529937-1-howardchu95@gmail.com
+Suggested-by: Howard Chu <howardchu95@gmail.com>
+Signed-off-by: Namhyung Kim <namhyung@kernel.org>
+Link: https://lore.kernel.org/r/20250814071754.193265-4-namhyung@kernel.org
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf trace: Open the BPF output event on every CPU for task targets
+
+The bpf-output event is opened per task without inherit, and
+__augmented_syscalls__ holds each CPU's event for the first thread in
+the thread map. bpf_perf_event_output() only writes to an event active
+on the current CPU, so the target's other threads and its children
+aren't augmented.
+
+As BPF now picks the target's tasks, open the event system wide. A CPU
+event isn't enabled by exec, so for a workload enable it when opened,
+BPF waiting for the exec instead.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+mlx5: Move data direct implementation to mlx5_core
+
+As data direct will also be used by netdev devices, move the data direct
+code to mlx5_core. Now mlx5_core is responsible for data direct
+initialization and resource creation.
+
+Now data_direct is initialized in mlx5_load() before attaching consumers
+and clean it up in mlx5_unload() after detaching them. The data direct
+PCI driver is moved and registered in mlx5_core.
+
+IB specific work stays in mlx5_ib: notifier registration, mutex
+initialization and MR list initialization.
+
+Failure to query the VUID is now fatal because this is done only on
+devices that support data direct. Other than this, this patch has no
+additional functional changes.
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-11-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+RDMA/mlx5: Pull data_direct resource creation in init phase
+
+Since data_direct resource creation happens directly after init,
+there's no need to separate them.
+
+This patch moves data direct resource creation in the init phase,
+thus simplifying the data direct API. The cleanup path gets the same
+treatment.
+
+This keeps the existing IB device lifetime and prepares for moving the
+combined initialization and cleanup to mlx5_core load and unload.
+
+The patch has no functional changes.
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-10-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+RDMA/mlx5: Consolidate data direct state into one object
+
+There are three per device data direct objects: mlx5_data_direct_dev,
+mlx5_data_direct_resources and mlx5_data_direct_registration with
+separate allocations. This patch consolidates all of them into the
+registration object.
+
+For this, a few things needed to happen:
+
+- mlx5_ib_dev keeps a pointer to mlx5_data_direct.
+- mlx5_data_direct_dev is now accessible from mlx5_data_direct.
+  mlx5_data_direct_get_dev() is added as a helper to access
+  the device pointer.
+- Since mlx5_data_direct is part of mlx5_data_direct_registration,
+  getting to the registration is a simple container_of. No need
+  for searching the list.
+
+Since mlx5_data_direct_resources no longer has an accurate name,
+this patch renames it.
+
+This is a preparation for the upcoming move of data_direct to
+mlx5_core.
+
+This patch has no functional changes.
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-9-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+RDMA/mlx5: Extract IB specific lock out of data direct
+
+The data_direct_lock from struct mlx5_ib_dev is an IB specific lock.
+It protects from unbind while mlx5_data_direct_dev is being accessed.
+
+So move data_direct_lock out of the generic bind/unbind functions
+and into the IB specific notifier callback.
+
+data_direct_dev can be set during bind/unbind with a simple WRITE_ONCE,
+the lock is no longer needed.
+
+Each user of the data direct registration API has to do their own
+locking if necessary.
+
+During unbind, the data_direct_dev is set to NULL before calling the
+notifiers to avoid multiple users still accessing the data_direct_dev
+while unbind is in progress. This is to avoid another data
+direct specific lock which can lead to lock ordering issues.
+
+This patch has no functional changes.
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Reviewed-by: Leon Romanovsky <leonro@nvidia.com>
+Reviewed-by: Cosmin Ratiu <cratiu@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-8-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+RDMA/mlx5: Add new registration stage for data direct users
+
+For the upcoming move of data direct to mlx5_core driver,
+the API needs to be split into init and register stages.
+That's because only the core will do the init phase but
+both IB and netdev devices will need to register.
+
+While data direct still lives in mlx5_ib, do all steps in
+mlx5_ib_data_direct_init().
+
+While at it, make mlx5_data_direct_query_vuid() private
+as it is no longer needed.
+
+This patch has no functional changes. It is a preparation
+for moving data direct infrastructure to mlx5_core. For
+this reason the new functions are added to the new header.
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Reviewed-by: Leon Romanovsky <leonro@nvidia.com>
+Reviewed-by: Cosmin Ratiu <cratiu@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-7-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+RDMA/mlx5: Move and rename data direct resource functions
+
+Move the data direct resource creation/deletion and resource
+struct to be self contained in the data direct file. Rename
+the functions to be consistent with the rest.
+
+While at it clear the fields on resource deletion.
+
+This is preparation for moving the data direct code to the
+mlx5_core driver. The code has no functional changes.
+Keep the resource struct and function declarations in the IB-local
+data_direct.h header.
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Reviewed-by: Leon Romanovsky <leonro@nvidia.com>
+Reviewed-by: Cosmin Ratiu <cratiu@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-6-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+RDMA/mlx5: Give the data direct PCI driver a proper name
+
+The data direct PCI driver uses KBUILD_MODNAME as its driver name,
+which resolves to "mlx5_ib". This is misleading (the driver binds
+the data direct PCIe function, not an IB device) and would silently
+change to "mlx5_core" when the driver is relocated there.
+
+Name the driver explicitly "mlx5_dd".
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Reviewed-by: Leon Romanovsky <leonro@nvidia.com>
+Reviewed-by: Cosmin Ratiu <cratiu@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-5-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+RDMA/mlx5: Make the data direct VUID query self-contained
+
+mlx5_cmd_query_vuid() in cmd.c is generic over the data_direct flag but
+its only caller is the data direct init path, which always passes
+data_direct=true.
+
+Move it into data_direct.c as mlx5_data_direct_query_vuid(), dropping
+the always-true parameter and hardcoding data_direct=1. This groups the
+query with the rest of the data direct code so that it travels together
+when the data direct matching code is relocated to mlx5_core, and lets
+it become static there once the query is folded into the core bind path.
+
+This function will become private in a subsequent patch.
+
+No functional change.
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Reviewed-by: Leon Romanovsky <leonro@nvidia.com>
+Reviewed-by: Cosmin Ratiu <cratiu@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-4-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+RDMA/mlx5: Add mlx5_data_direct_supported() helper
+
+The data direct capability FW checks are duplicated inline in
+mlx5_ib_data_direct_init() and mlx5_ib_data_direct_cleanup().
+
+Wrap it in a mlx5_data_direct_supported() helper and use it in both
+places, in preparation for moving the data direct matching code to
+mlx5_core. For the same reason put it in driver.h instead of
+data_direct.h.
+
+No functional change.
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Reviewed-by: Leon Romanovsky <leonro@nvidia.com>
+Reviewed-by: Cosmin Ratiu <cratiu@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-3-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+RDMA/mlx5: Notify data direct users via a notifier chain on unbind
+
+Currently during unbind, data direct code calls
+mlx5_ib_data_direct_unbind() directly. To make the unbind notification
+generic and support multiple users, deliver an MLX5_DATA_DIRECT_UNBIND
+event through a blocking_notifier chain kept per registration.
+
+Users register a notifier_block via mlx5_data_direct_ib_reg(); mlx5_ib
+embeds one in struct mlx5_ib_dev and, from its notifier callback, runs
+the existing mlx5_ib_data_direct_unbind() teardown.
+
+This patch doesn't introduce any functional changes.
+
+Signed-off-by: Dragos Tatulea <dtatulea@nvidia.com>
+Reviewed-by: Leon Romanovsky <leonro@nvidia.com>
+Reviewed-by: Cosmin Ratiu <cratiu@nvidia.com>
+Signed-off-by: Tariq Toukan <tariqt@nvidia.com>
+Link: https://patch.msgid.link/20260930114227.139274-2-tariqt@nvidia.com
+Signed-off-by: Leon Romanovsky <leon@kernel.org>
+
+bpf, cgroup: Fix cgroup struct_ops query for a second attach type
+
+Two things in __cgroup_bpf_query() work only because CGROUP_TCP_SOCK_OPS is
+the only struct_ops attach type.
+
+It calls cgroup_bpf_enabled(atype) with an atype that
+find_atype_by_struct_ops_id() works out at runtime.  That macro is an asm
+goto and needs a constant.  Today the compiler can see there is only one
+value; add a second type and the build breaks with "impossible constraint
+in 'asm'".  The check is not needed anyway.  When the key is off nothing is
+attached, so progs[atype] and effective[atype] are empty and the count loop
+leaves total_cnt at 0.  The other attach types already use that loop with
+no such check.  Drop the check and the skip_count label.
+
+And find_atype_by_struct_ops_id() matches on type_id alone.  An attach type
+whose subsystem is not built keeps type_id 0, so a query for type 0 finds
+it and returns success with nothing instead of -ENOENT.  Skip such slots.
+
+Fixes: 369d9dcd8fb8 ("bpf: Add infrastructure to support attaching struct_ops to cgroups")
+Signed-off-by: Shakeel Butt <shakeel.butt@linux.dev>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Reviewed-by: Amery Hung <ameryhung@gmail.com>
+Acked-by: Yafang Shao <laoar.shao@gmail.com>
+Acked-by: Tejun Heo <tj@kernel.org>
+Link: https://patch.msgid.link/20261001141901.3225830-1-shakeel.butt@linux.dev
+
+perf trace: Filter the target's tasks in BPF
+
+The augmented syscalls BPF programs are attached to raw_syscalls system
+wide, so they run for every task. To make the bpf-output event system
+wide, and so augment the target's children, they need to know which
+tasks are the target's.
+
+Add a pids_to_trace map, seeded from the target's thread map, that
+sys_enter and sys_exit check, leaving other tasks' events alone. tp_btf
+programs add children on fork when inheriting, remove exited tasks and
+follow a thread that exec gives the leader's pid. Tasks that don't fit
+in the map, including when seeding, are counted and reported as lost.
+Other forks drop any entry for the child's pid, seeded for a task that
+had exited, such as a zombie. A workload waits for its exec, like
+enable_on_exec.
+
+When inheriting, unless given threads with -t, key the map by tgid,
+like off-cpu's task_filter, so a process's threads share its entry. New
+threads are then traced with their process, which is forgotten when its
+last thread exits, and exec keeps the key.
+
+The sched programs attach when the skeleton loads and the map is seeded
+before the events are opened, so the forks and exits that follow are
+seen. sys_enter and sys_exit now attach once the maps are populated,
+rather than at load where the empty prog arrays made them veto every
+raw_syscalls event.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf thread_map: Add thread_map__tgid()
+
+bpf-filter reads the tgid of each thread in a thread map from /proc, to
+key its BPF map by process, and perf trace is about to do the same. Move
+convert_to_tgid() to thread_map.c as thread_map__tgid(), taking the
+thread map and index both users have.
+
+While moving it, fix two bugs. Match Tgid: at the start of a line, as a
+task can set its comm, shown on the Name: line before it, to contain
+"Tgid: <n>". And check the character after the number before freeing the
+buffer it points into, rather than after.
+
+Fixes: eb1693b1150d4b99 ("perf bpf-filter: Split per-task filter use case")
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+spi: cs42l43: Workaround for wrong speaker ID on Dell XPS 13 DX13260
+
+On Dell XPS 13 DX13260 create an acpi_gpio_mapping with exactly two
+GPIO entries to point at the two pins in the GpioIo(). Use this to
+read the speaker ID GPIOs.
+
+This fixes problems on Dell XPS 13 DX13260:
+
+- No speaker audio
+- The wrong firmware was loaded so the speaker protection did not match
+  the speaker characteristics.
+
+The Dell XPS 13 DX13260 has two speaker ID GPIOs, to form a 2-bit ID. The
+ACPI GpioIo() has both pins but the Linux-specific spk-id-gpios property
+only has a mapping to the first pin. This meant that the speaker ID was
+wrong in most cases, and that would lead to the codec driver loading the
+wrong amp firmware, or not finding a firmware (as 0 is not a valid ID on
+this laptop).
+
+Assisted-by: Codex:gpt-6-sol
+Reported-by: Wiza Jalakasi <wjalakasi@gmail.com>
+Closes: https://bugzilla.kernel.org/show_bug.cgi?id=221956
+Tested-by: Wiza Jalakasi <wjalakasi@gmail.com>
+Fixes: f3c605147741e ("spi: cs42l43: Add GPIO speaker id support to the bridge configuration")
+Signed-off-by: Richard Fitzgerald <rf@opensource.cirrus.com>
+Reviewed-by: Charles Keepax <ckeepax@opensource.cirrus.com>
+Link: https://patch.msgid.link/20261001085830.4014291-1-rf@opensource.cirrus.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+perf trace: Destroy the BPF skeleton if it fails to load
+
+If augmented_syscalls__prepare() fails to load the skeleton, 'perf trace'
+falls back to unaugmented tracing but leaves the skeleton in place.
+
+augmented_syscalls__set_filter_pids() then writes to maps that were
+never created and fails with -ENOENT, so a system wide session, or one
+using --filter-pids, exits with "Not enough memory to run!".
+
+Destroy the skeleton on failure and clear the pointer, so the setters
+do nothing.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf trace: Use the CPU map index for the BPF output event's fds
+
+augmented_syscalls__setup_bpf_output() looks up the bpf-output event's
+file descriptor using the CPU number, but the fd xyarray is indexed by
+position in the CPU map. With -C, or with offline CPUs, the two differ
+and the lookup finds another CPU's fd or NULL, leaving those CPUs
+unaugmented.
+
+Use the CPU map index.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf trace: Split unaugmented sys_exit program
+
+We want to handle syscall exit path differently so let's split the
+unaugmented exit BPF program.  Currently it does nothing (same as
+sys_enter).
+
+[ irogers: Use struct syscall_{enter,exit}_args and make
+  trace__find_syscall_bpf_prog() fall back to the exit program for
+  exits ]
+
+Signed-off-by: Namhyung Kim <namhyung@kernel.org>
+Link: https://lore.kernel.org/r/20250814071754.193265-3-namhyung@kernel.org
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+drm/amd/display: Add urgent watermark override for DCN42
+
+[why & how]
+Out-of-urgent bandwidth delivery to DCN is very poor under workloads.
+Even after asserting urgent, empirical data shows urgent return BW
+delays of up to 100 μs. Override the value when programming
+watermarks to avoid modifying mode support. Maintain the DML's calculated
+value as a floor.
+
+Signed-off-by: Ovidiu Bunea <ovidiu.bunea@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Nicholas Kazlauskas <nicholas.kazlauskas@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Fix VTG programming for dcn60
+
+[WHY&HOW]
+VTG params should be corrected based on HW expectation:
+- FP2 = v_bp - vstartup_start (if vstartup is after vsync), else 0
+- vcount_init = OTG SOF position from vsync (0) or vtotal
+  depending on vstartup position
+
+Signed-off-by: Dillon Varone <Dillon.Varone@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Fix HDMI2.2 LT timeout duration
+
+[Why/How]
+Current method of keeping track of the LT timeout can cause the actual
+elapsed time to creep past the spec-defined limits.
+
+Adjust the behavior to make timeouts more consistent.
+
+Signed-off-by: Ilya Bakoulin <Ilya.Bakoulin@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Chris Park <chris.park@amd.com>
+Reviewed-by: Charlene Liu <charlene.liu@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: avoid to write signal specific for tmds
+
+[why]
+some panel will generate HPD if receive invalid the action.
+
+Signed-off-by: Charlene Liu <Charlene.Liu@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Michael Strauss <michael.strauss@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Remove dead self-refresh BLS steps
+
+[WHY]
+The DCN10 post-unlock BLS path still emitted self-refresh suppression steps
+that are dead for this flow. Keeping them also left non-compliant BLS enums
+and documentation behind after the architecture cleanup.
+
+[HOW]
+Removed the dead DCN10 BLS producer path, dropped the associated BLS enums,
+params, helpers, dispatcher cases, unit-test dumper cases, and updated the
+BLS documentation. Kept the shared dcn10_update_pending_status consumer
+because later DCN generations still use it.
+
+Signed-off-by: Piotr Maziarz <piotr.maziarz@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Nicholas Kazlauskas <nicholas.kazlauskas@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Dispatch HUBBUB_SOFT_RESET through hubbub_funcs
+
+[WHY]
+hubbub_soft_reset_params carried the callee itself as a function pointer,
+so the step was not fully described by its parameters. The core_gtest
+dumper could only record hubbub and reset, which means two sequences
+calling different functions compare equal. It also forced dcn401_hwseq to
+name the dcn10 symbol hubbub1_soft_reset directly, because hubbub_funcs
+had no slot for a soft reset.
+
+[HOW]
+Added soft_reset to hubbub_funcs and pointed hubbub4_01_funcs,
+hubbub42_funcs and hubbub60_funcs at hubbub1_soft_reset, the same way
+allow_self_refresh_control is already shared. Dropped the function pointer
+from the params struct and the add helper, and had the executor call
+hubbub->funcs->soft_reset. The dcn10_hubbub.h include in dcn401_hwseq.c is
+no longer needed.
+
+Signed-off-by: Piotr Maziarz <piotr.maziarz@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Drop disallow_self_refresh_applied output param
+
+[WHY]
+Besides programming the hubbub, the HUBBUB_ALLOW_SELF_REFRESH_CONTROL
+executor wrote through an output pointer into hwseq->wa_state to record
+that the MPO stutter workaround had been applied. That bookkeeping has no
+relationship to the register write and makes the operation mutate a logical
+object while the sequence runs.
+
+[HOW]
+Removed the pointer from hubbub_allow_self_refresh_control_params and from
+the add helper, leaving the executor a plain pass through to
+hubbub->funcs->allow_self_refresh_control.
+hwss_build_post_unlock_full_sequence now sets the workaround flag itself,
+inside the same condition that decides to emit the step. TG_GET_FRAME_COUNT
+is left as is: its out parameter is the read back register value, and
+reading it after the write matches the legacy implementations.
+
+Signed-off-by: Piotr Maziarz <piotr.maziarz@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Rename HUBBUB_FORCE_PSTATE_CHANGE_CONTROL wait field
+
+[WHY]
+hubbub_force_pstate_change_control_params::wait was passed as the allow
+argument of hubbub_funcs::force_pstate_change_control, which drives
+DCHUBBUB_ARB_ALLOW_PSTATE_CHANGE_FORCE_VALUE. Sitting three lines above a
+udelay(500), the name read as a timing control and invited the wrong
+conclusion about what the field does.
+
+[HOW]
+Renamed the field to allow and updated the add helper signature, the
+executor, the core_gtest dumper and comparator, and the affected
+core_golden entry. No functional change.
+
+Signed-off-by: Piotr Maziarz <piotr.maziarz@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+perf trace: Only take augmented arguments from the BPF output event
+
+syscall__augmented_args() treats any data after the syscall arguments as
+augmented arguments. trace__sys_enter() avoids this for
+raw_syscalls:sys_enter, but trace__fprintf_sys_enter() also handles
+syscalls:sys_enter_* tracepoint events, whose trailing data since v6.19
+holds the __data_loc strings of internal fields. Only the BPF output
+event carries augmented arguments, so only look for them there.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+drm/amd/display: Remove OPP_SET_MPCC_DISCONNECT_PENDING
+
+[WHY]
+The operation wrote no hardware register. Its executor only set
+opp->mpcc_disconnect_pending, a driver side flag, which breaks the rule
+that a block sequence step programs a hardware block rather than mutating
+logical objects. It was also split across phases: written while the
+pre-unlock sequence executed, then read and cleared while the post-unlock
+sequence was still being built.
+
+[HOW]
+Deleted the enum value, the params struct, the add helper, the executor and
+the dispatch case. dcn401_plane_atomic_disconnect_sequence now sets the
+flag during the build phase, matching what dcn10, dcn20, dcn201, dcn35,
+dcn3ag and dcn42b already do. Updated the operation specs and the
+core_gtest dumper.
+
+Signed-off-by: Piotr Maziarz <piotr.maziarz@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Flatten OPP_SET_DISP_PATTERN_GENERATOR parameters
+
+[WHY]
+opp2_set_disp_pattern_generator read
+debug.disable_dynamic_expansion_for_test_pattern through opp->ctx->dc while
+the sequence was executing. A block sequence operation must take its inputs
+from a flat parameter list resolved during the build phase, so this hid an
+input from the recorded sequence and left the FMT_DYNAMIC_EXP_CNTL branch
+unreachable from the OPP unit tests.
+
+[HOW]
+Added disable_dyn_exp_for_test_pattern to
+opp_funcs::opp_set_disp_pattern_generator and to
+opp_set_disp_pattern_generator_params, and updated every caller to pass
+dc->debug.disable_dynamic_expansion_for_test_pattern explicitly. Updated
+the unit test mocks and the core_gtest dumper, and extended opp_gtest to
+cover both values of the new flag.
+
+Signed-off-by: Piotr Maziarz <piotr.maziarz@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+perf trace: Don't allocate syscall arg formats for internal fields
+
+syscall__read_info() sizes sc->arg_fmt by the tracepoint's field count,
+which includes the internal fields that follow the arguments, and only
+then subtracts them from sc->nr_args.
+
+syscall__alloc_arg_fmts() copies sc->fmt->arg[] for every entry, so with
+more than 6 fields, for example renameat2 with its 2 path strings, it
+reads beyond the end of that RAW_SYSCALL_ARGS_NUM sized array.
+
+Count the arguments before allocating, and pass the array's size to
+syscall_arg_fmt__init_array() so its walk stops before the internal
+fields, rather than stepping beyond the array.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+perf trace: Stop at internal fields when walking syscall arguments
+
+Since v6.19 syscall tracepoints may end with __data_loc char[] fields
+holding user space strings, these aren't syscall arguments.
+
+syscall__scnprintf_args() walks them anyway, printing the extra raw
+syscall arguments at those indices under the internal field's name, and
+trace__bpf_sys_enter_beauty_map() considers them when building the BPF
+beauty map. The internal fields come after the arguments, so stop at the
+first one.
+
+Reviewed-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+drm/amd/display: map PWM brightness through custom backlight curve
+
+[Why/How]
+On the PWM path, convert the userspace brightness to an input signal and
+derive the target luminance from the custom backlight curve, then pass
+the resulting millipercent to the power module.
+
+This keeps PWM programming and backlight curve mapping in the power
+module, aligning the Linux path with the Windows behavior.
+
+Closes: https://gitlab.freedesktop.org/drm/amd/-/issues/5723
+Fixes: 3c108046e1d6 ("drm/amd/display: Add power module on Linux")
+Assisted-by: Cursor:Claude-Opus-4.8
+Signed-off-by: Ray Wu <ray.wu@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: ChiaHsuan (Tom) Chung <chiahsuan.chung@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Add temporary programming for port control in dc_init
+
+[Description]
+Add the POR setting for SDP_PORT_CONTROL into dc init sequence.
+This is temporary until the initialization moves into pre-OS DMCUB.
+
+Signed-off-by: Alvin Lee <Alvin.Lee2@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Dillon Varone <dillon.varone@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Enable DMUB HW cursor offload
+
+[why & how]
+DCN60 supports cursor offload to DMU.
+
+Request cursor offload in amdgpu_dm_init and initialize it after DMUB is up
+(dc_dmub_srv_cursor_offload_init), which should be picked up by all the
+ASICs that support cursor offload in the dcnX_resouce.c.
+
+Signed-off-by: Ivan Lipski <ivan.lipski@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+perf trace: Start BPF summary before starting workload
+
+trace_start_bpf_summary() is called after evlist__start_workload(), so a
+short lived workload can make its syscalls, or even exit, before the BPF
+summary is enabled. It also ignores --delay. Enable it along with the
+evlist, before the workload starts or after the initial delay.
+
+Reviewed-by: Aaron Tomlin <atomlin@atomlin.com>
+Acked-by: Namhyung Kim <namhyung@kernel.org>
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+drm/amd/display: Remove unused copyright notice
+
+[Why & How]
+The copyright notice was carried over from code related to kernel
+floating-point support. The associated DC_FP_START() and DC_FP_END() macros
+are not present in SPL, so the notice is no longer applicable.
+
+Remove the unused copyright notice from spl_os_types.h.
+
+Signed-off-by: Jackson He <Jackson.He@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Samson Tam <samson.tam@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Program OPP formatter for plane-less ODM segments
+
+why:
+When a display is disabled the surviving DSC stream is committed with no
+planes but the dynamic ODM policy still expands it to a four to one
+combine. The added plane-less segments skip program_pipe so their OPP
+formatter is never configured. The DPG blank then feeds an unprogrammed
+formatter and the OPTC input underflows which flashes grey on screen.
+
+how:
+Program the OPP formatter for each plane-less OPP head in update_odm and
+update_odm_sequence the same way program_pipe does for planed pipes. Both
+function pointers are checked for null before calling. Every ODM segment
+now feeds valid data to the OPTC so the four to one combine no longer
+underflows.
+
+Signed-off-by: Ashwin Santhosh <Ashwin.Santhosh@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Dillon Varone <dillon.varone@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm: renesas: shmobile: stop using deprecated devm_drm_of_get_bridge()
+
+devm_drm_of_get_bridge() is deprecated, switch to
+of_drm_get_bridge_by_endpoint(). As of_drm_get_bridge_by_endpoint() returns
+a refcounted bridge, ensure it is put.
+
+drm_panel.h becomes unused, drop the include.
+
+Acked-by: Maxime Ripard <mripard@kernel.org>
+Reviewed-by: Paul Cercueil <paul.cercueil@bootlin.com>
+Link: https://patch.msgid.link/20260929-drm-fix-of_get_bridge-build-regression-v2-7-6da431d8f180@bootlin.com
+Signed-off-by: Luca Ceresoli <luca.ceresoli@bootlin.com>
+
+drm/bridge: dw-mipi-dsi2: stop using deprecated devm_drm_of_get_bridge()
+
+devm_drm_of_get_bridge() is deprecated, switch to
+of_drm_get_bridge_by_endpoint(). As of_drm_get_bridge_by_endpoint() returns
+a refcounted bridge, ensure it is put by using bridge.next_bridge.
+
+Reviewed-by: Paul Cercueil <paul.cercueil@bootlin.com>
+Link: https://patch.msgid.link/20260929-drm-fix-of_get_bridge-build-regression-v2-4-6da431d8f180@bootlin.com
+Signed-off-by: Luca Ceresoli <luca.ceresoli@bootlin.com>
+
+drm/bridge: dw-mipi-dsi: stop using deprecated devm_drm_of_get_bridge()
+
+devm_drm_of_get_bridge() is deprecated, switch to
+of_drm_get_bridge_by_endpoint(). As of_drm_get_bridge_by_endpoint() returns
+a refcounted bridge, ensure it is put by using bridge.next_bridge.
+
+Fixes build failure when CONFIG_OF is disabled.
+
+Fixes: aa8a8c7e4641 ("drm/bridge: panel: move all code to drm_panel.c")
+Reported-by: Arnd Bergmann <arnd@kernel.org>
+Closes: https://lore.kernel.org/r/20260928161605.2271412-1-arnd@kernel.org
+Reported-by: kernel test robot <lkp@intel.com>
+Closes: https://lore.kernel.org/oe-kbuild-all/202609291109.9RGna4XZ-lkp@intel.com/
+Link: https://lore.kernel.org/r/20260928161605.2271412-1-arnd@kernel.org
+Link: https://lore.kernel.org/oe-kbuild-all/202609291109.9RGna4XZ-lkp@intel.com/
+Reviewed-by: Paul Cercueil <paul.cercueil@bootlin.com>
+Link: https://patch.msgid.link/20260929-drm-fix-of_get_bridge-build-regression-v2-3-6da431d8f180@bootlin.com
+Signed-off-by: Luca Ceresoli <luca.ceresoli@bootlin.com>
+
+drm: verisilicon: stop using deprecated devm_drm_of_get_bridge()
+
+devm_drm_of_get_bridge() is deprecated, switch to
+of_drm_get_bridge_by_endpoint(). As of_drm_get_bridge_by_endpoint() returns
+a refcounted bridge, ensure it is put by using bridge.next_bridge.
+
+Fixes build failure when CONFIG_OF is disabled.
+
+Fixes: aa8a8c7e4641 ("drm/bridge: panel: move all code to drm_panel.c")
+Reported-by: Arnd Bergmann <arnd@kernel.org>
+Closes: https://lore.kernel.org/r/20260928161605.2271412-1-arnd@kernel.org
+Reported-by: kernel test robot <lkp@intel.com>
+Closes: https://lore.kernel.org/oe-kbuild-all/202609291109.OIsGTysr-lkp@intel.com/
+Closes: https://lore.kernel.org/oe-kbuild-all/202609290408.BOs7sk55-lkp@intel.com/
+Reviewed-by: Icenowy Zheng <zhengxingda@iscas.ac.cn>
+Reviewed-by: Paul Cercueil <paul.cercueil@bootlin.com>
+Link: https://patch.msgid.link/20260929-drm-fix-of_get_bridge-build-regression-v2-2-6da431d8f180@bootlin.com
+Signed-off-by: Luca Ceresoli <luca.ceresoli@bootlin.com>
+
+drm/imx/lcdc: stop using deprecated devm_drm_of_get_bridge()
+
+devm_drm_of_get_bridge() is deprecated, switch to
+of_drm_get_bridge_by_endpoint(). As of_drm_get_bridge_by_endpoint() returns
+a refcounted bridge, ensure it is put.
+
+Fixes build failure when CONFIG_OF is disabled.
+
+Fixes: aa8a8c7e4641 ("drm/bridge: panel: move all code to drm_panel.c")
+Reported-by: Arnd Bergmann <arnd@kernel.org>
+Link: https://lore.kernel.org/r/20260928161605.2271412-1-arnd@kernel.org
+Acked-by: Maxime Ripard <mripard@kernel.org>
+Reviewed-by: Paul Cercueil <paul.cercueil@bootlin.com>
+Link: https://patch.msgid.link/20260929-drm-fix-of_get_bridge-build-regression-v2-1-6da431d8f180@bootlin.com
+[Luca: fixed conflict in imx_lcdc_probe]
+Signed-off-by: Luca Ceresoli <luca.ceresoli@bootlin.com>
+
+drm/amdgpu: Reject UALink handle ioctl on devices without UALink
+
+amdgpu_gem_ualink_handle_ioctl() dereferences adev->ualink.info before
+validating it, but that structure is only allocated when the UALink IP
+block is present, which is currently added only for GFX 12.1 only. The
+ioctl is registered for every amdgpu device with DRM_RENDER_ALLOW, so
+on any other ASIC a render node user can oops the kernel with a single
+call.
+
+Return -EOPNOTSUPP when the UALink software state is absent.
+
+Fixes: 15d1c306d829 ("drm/amdgpu: Add ioctl infra for exporting/importing UALink handles")
+Reported-by: Sashiko-bot <sashiko-bot@kernel.org>
+Closes: https://sashiko.dev/#/patchset/20260914054604.12850-1-kmehltretter@gmail.com?part=1
+Signed-off-by: Mukul Joshi <mukul.joshi@amd.com>
+Reviewed-by: Felix Kuehling <felix.kuehling@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Skip HDMI FRL status polling while link is down
+
+[WHY]
+Hotplugging an HDMI FRL sink can wedge DMCUB when a poll-driven retrain
+lands on a link whose PHY has just been torn down. The status polling
+path can program PHY EQ on the disabled PHY, after which the sink SCDC
+reads back version 0 and the display fails to light up.
+
+[HOW]
+Skip FRL status polling unless the link is actively driving a stream.
+The check runs under dc_lock, so it is serialized with link detection
+and modesets while the PHY is being torn down.
+
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Harry Wentland <harry.wentland@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Disable gamcor light sleep before gamcor program
+
+[Description]
+- Gamcor light sleep must be disabled before gamcor programming
+- Mirror the programming sequence for DSCL light sleep
+- Create a dcn60 version for gamcor programming
+- Make dcn30 helper functions public so they can be called from the
+  new dcn60 function
+
+Signed-off-by: Alvin Lee <Alvin.Lee2@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Nicholas Kazlauskas <nicholas.kazlauskas@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: implement workaround for sdma dcc corruption
+
+For unknown reasons, on gfx12 using multiple entities can causes
+random corruption of BOs with DCC.
+This workaround seems to prevent the issue until the root cause
+is understood and fixed.
+
+Link: https://gitlab.freedesktop.org/drm/amd/-/work_items/5663
+Fixes: 3a6f6eeb3db5 ("drm/amdgpu: give ttm entities access to all the sdma scheds")
+Signed-off-by: Pierre-Eric Pelloux-Prayer <pierre-eric.pelloux-prayer@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Reviewed-by: Christian König <christian.koenig@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Delete unimplemented GMC v9 soft_reset() code
+
+The soft_reset() function for GMC (memory controller) block
+of Vega has never been implemented, and there are no
+plans to implement it.
+
+Let's delete this function, it doesn't do anything and
+also isn't called from anywhere.
+
+Acked-by: Christian König <christian.koenig@amd.com>
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Delete GMC v6-v7 soft_reset() code
+
+Note that the soft reset code for GMC v6-v7 was never
+called from anywhere, so there is no loss of functionality
+from this commit. The implementation looks plausible but
+it was never enabled or tested, and unlikely to be useful.
+
+We should only reset the memory controller during ASIC reset
+and otherwise leave it alone. Resetting the memory controller
+can break everything and risks losing the contents of VRAM
+(it's unclear if VRAM is lost or not, but it's likely).
+
+Acked-by: Christian König <christian.koenig@amd.com>
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/gfx: add a gfx ME pipe reset capability helper
+
+Use gfx_supported_reset's PER_PIPE bit to report GFX pipe reset support
+through a shared helper.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Keep public DC lifecycle APIs stable beside Core 2
+
+DMs still call dc_hardware_init and dc_hardware_release while Core 2
+lands next to legacy. Those entry points live in dc/dc_api_dispatch:
+LEGACY calls the old bodies directly, CORE2 uses core2_funcs. dc_create
+allocates struct dc2 and returns the inner dc (TO_DC2). The shim only
+records selection; dc_construct still constructs Core2. No dispatch
+fields on public struct dc, and no architect spec edits.
+
+TO_DC2 is a typed upcast (struct dc is the first member of struct dc2).
+Shim headers are included for UNIT_TEST as well as production so TO_DC2
+is defined when core_gtest compiles dc.c.
+
+Assisted-by: Cursor:cursor
+Signed-off-by: Cheng, Tony <Tony.Cheng@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Jun Lei <jun.lei@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Change default SR z8 exit/enter value
+
+[WHY+HOW]
+According to HW, change default z8 enter/exist for dcn314.
+SR Z8 exit = 268, change to 390.
+SR Z8 enter = 393, change to 601.
+
+Signed-off-by: Fudongwang <Fudong.Wang@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Nicholas Kazlauskas <nicholas.kazlauskas@amd.com>
+Reviewed-by: Dillon Varone <dillon.varone@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Add dcn60 revision specific clock overrides
+
+[WHY&HOW]
+Not all revisions require the same clock overrides.
+
+Signed-off-by: Dillon Varone <Dillon.Varone@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Add missing message to static_assert
+
+[Why & How]
+static_assert requires a message in older standards.
+
+Signed-off-by: Dominik Kaszewski <dominik.kaszewski@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Dillon Varone <dillon.varone@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Serialize HDMI FRL status polling against link detect
+
+[WHY]
+The HDMI FRL status polling work can run concurrently with link detect
+after an unplug/replug. Both paths access the same link through DDC and may
+perform FRL link training, while the polling path also reads link state
+without holding dc_lock.
+
+[HOW]
+Use mutex_trylock() to serialize the complete link walk, FRL status
+polling, and retraining sequence with dc_lock. If the lock is busy,
+defer the background poll to the next 200ms cycle instead of blocking
+an active detect, modeset, or flip.
+
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Harry Wentland <harry.wentland@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Fix DCN60 UTM QoS override for invalid PMFW table
+
+[Why]
+The QoS model override for a display IP block was silently
+skipped whenever the firmware-populated table was invalid.
+
+[How]
+Always re-point the bandwidth params at the driver's own
+persistent QoS model storage before applying the override,
+instead of returning early when the firmware-populated model
+is NULL.
+
+Signed-off-by: Wenjing Liu <wenjing.liu@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Consolidate bandwidth overrides
+
+[Why]
+Bandwidth overrides must be applied in a defined order so debug
+settings are reflected in the final parameters.
+
+[How]
+Group clock adjustments with the clock table override and derive
+the final mode limits after all clock table changes.
+
+Signed-off-by: Wenjing Liu <wenjing.liu@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Synchronize UTM overrides with SMU
+
+[Why]
+Keep the display QoS model and firmware table consistent when test
+overrides are enabled.
+
+[How]
+Serialize the overridden QoS values into a dedicated transfer buffer
+and send the table after clock initialization.
+
+Signed-off-by: Wenjing Liu <wenjing.liu@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Alvin Lee <alvin.lee2@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Move struct dtbclk_dto_params to dc_hw_types.h
+
+This can simplify includes
+
+Assisted-by: Cursor:composer-2.5
+Signed-off-by: Tony Cheng <tony.cheng@amd.com>
+Signed-off-by: Fangzhi Zuo <jerry.zuo@amd.com>
+Reviewed-by: Jun Lei <jun.lei@amd.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: specify cwsr_enable usage doc
+
+to prevent misunderstanding in cwsr off case.
+
+Signed-off-by: Eric Huang <jinhuieric.huang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdkfd: Fix always mapped range mapping to all ACCESS GPUs
+
+CWSR ranges use the always mapped flag and only need a mapping on the
+GPU running the queue. However, svm_range_validate_and_map now updates
+the mapping on every GPU with the ACCESS attribute, which is all
+supported GPUs when XNACK is on. After the range is prefetched to VRAM,
+those GPUs may span different XGMI hives, so the page owner mismatches
+and is set to NULL. hmm_range_fault then tries to migrate the VRAM
+pages back to system memory, but svm_migrate_to_ram skips it because
+migrating pages back to system memory is not allowed while the GPU
+mapping is being updated, so the CPU page fault is never resolved.
+
+Only map to the ACCESS GPUs if the range is not mapped to any GPU and
+is not in VRAM.
+
+Fixes: b96f26104946 ("drm/amdkfd: Unmap svm range from GPU set to no-access")
+Signed-off-by: Andrew Martin <andrew.martin@amd.com>
+Assisted-by: Claude:claude-opus-5
+Acked-by: Alex Deucher <alexander.deucher@amd.com>
+Reviewed-by: Philip Yang <philip.yang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add mmhub v5_0 support
+
+Add initial implemenation for the new generation of mmhub
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add mmhub v5_0_1 ip headers v3
+
+Add header files for mmhub v5_0_1 register offsets
+and shift masks
+
+v2: Update mmhub ip headers to BTO version
+v3: Update registers (Alex)
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/ras: use PCRU0 C2PMSG for Uniras on psp v15_0_3
+
+Add a dedicated ras_psp_v15_0_3 ip_func using PCRU0 C2PMSG_67/127
+for psp ring wptr and RAS capability query.
+
+Signed-off-by: Candice Li <candice.li@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/ras: add support for psp v15_0_3
+
+add uniras support for psp v15_0_3
+
+Signed-off-by: Gangliang Xie <ganglxie@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/ras: add support for nbio v7_10_0
+
+add uniras support for nbio v7_10_0
+
+Signed-off-by: Gangliang Xie <ganglxie@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/ras: add support for smu v15_0_3
+
+add uniras support for smu_v15_0_3
+
+Signed-off-by: Gangliang Xie <ganglxie@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/ras: add support for GC 13
+
+add uniras support for GC 13
+
+Signed-off-by: Gangliang Xie <ganglxie@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/ras: add support for umc v13
+
+add uniras support for umc v13
+
+Signed-off-by: Gangliang Xie <ganglxie@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: skip vpe dpm enable if dpm_enabled flag is false
+
+amdgpu_dpm_enable_vpe() should be skipped if dpm_enabled is false
+
+Signed-off-by: Lin Cao <lincao12@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Allocate VPE cmdbuf from VRAM
+
+PSP should not accept a GART VA directly from VF
+Add logical to allocate VPE cmdbuf from VRAM
+
+Signed-off-by: Lin Cao <lincao12@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/vpe: add vpe v3.0.1 support
+
+This initializes VPE IP version 3.0.1
+
+Signed-off-by: Caden Chien <chih-wei.chien@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/vpe: add vpe v3.0.0 support
+
+This patch adds support for vpe v3.0.0 with new structs and ip functions
+
+Signed-off-by: Caden Chien <chih-wei.chien@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add vpe v3_0_0 ip headers v4
+
+Add header files for vpe v3_0_0 register offsets
+and shift masks
+
+v2: Update vpe ip headers to LSC version
+v3: Update vpe ip headers to BTO version
+v4: Update registers (Alex)
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/psp: wait for TOS ready on all AIDs in v15_0_3 ring create
+
+When aid_mask is set, poll MP0 C2PMSG_64 on each AID instance before
+creating the PSP GFX command ring.  Single-die paths are unchanged.
+
+Signed-off-by: Emily Deng <Emily.Deng@amd.com>
+Acked-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add VPE FW list to PSP_15_0_3 under SRIOV
+
+Add VPE FW list including VPE_CTX and VPE_CTL
+
+Signed-off-by: Lin Cao <lincao12@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add GFX FW list to PSP_15_0_3 under SRIOV
+
+[Why]
+Under SRIOV VF, GFX firmware are required to loaded.
+
+[How]
+Add GFX FW list.
+FW contains:
+PFP ucode, PFP data P0-P1
+ME ucode, ME data P0-P1
+MEC ucode, MEC data P0-P7
+MES SCH ucode and data
+MES KIQ ucode and data
+
+Signed-off-by: Yifan Zha <Yifan.Zha@amd.com>
+Signed-off-by: Lin Cao <lincao12@amd.com>
+Reviewed-by: Frank Min<Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: add new MEC2 firmware loading framework
+
+Add ucode loading support for MEC pipe stacks P4-P7:
+ - add GFX_FW_TYPE_RS64_MEC_P4..P7 firmware types
+ - add AMDGPU_UCODE_ID_CP_RS64_MEC_P4..P7 ucode ids
+ - handle P4-P7 in ucode name/init, psp fw type
+
+Signed-off-by: Yifan Zha <Yifan.Zha@amd.com>
+Signed-off-by: Yiqing Yao <yiqing.yao@amd.com>
+Signed-off-by: Lin Cao <lincao12@amd.com>
+Reviewed-by: Frank Min<Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: support MP5 in firmware info queries
+
+Handle AMDGPU_INFO_FW_MP5 in the firmware query path and report the MP5
+firmware version in the debugfs firmware_info output.
+
+Signed-off-by: Yang Wang <kevinyang.wang@amd.com>
+Reviewed-By: Frank Min<Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: expose MP5 firmware version in sysfs
+
+Add an mp5_fw_version attribute to the fw_version sysfs group,
+so userspace can read the MP5 firmware version.
+
+Signed-off-by: Yang Wang <kevinyang.wang@amd.com>
+Reviewed-By: Frank Min<Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: add infrastructrure for handling mp5 firmware
+
+Add framework for MP5 firmware.
+
+Signed-off-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Likun Gao <Likun.Gao@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: add ta loading in psp v15_0_3
+
+add ta loading in psp v15_0_3
+
+Signed-off-by: Gangliang Xie <ganglxie@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+perf trace: Copy sockaddr arguments by their length
+
+The BTF augmenter copies sizeof(struct sockaddr), 16 bytes, for the
+sockaddr arguments of connect, bind and sendto, and runs before the
+sys_enter_connect and sys_enter_sendto programs that copy their length.
+An IPv6 address needs 24 or 28 bytes, so the rest was read from past the
+payload, and now that the printers are bounded only its family is shown.
+
+Copy them as buffers sized by the length argument after them, up to the
+32 bytes augmented buffers are limited to. That holds an IPv6 address
+and doubles the AF_LOCAL path shown.
+
+Committer testing:
+
+Is using BPF:
+
+  root@x2:~# strace -e bpf perf trace -e connect,bind |& head -5
+  bpf(BPF_TOKEN_CREATE, {token_create={flags=0, bpffs_fd=12}}, 8) = -1 EOPNOTSUPP (Operation not supported)
+  bpf(BPF_PROG_LOAD, {prog_type=BPF_PROG_TYPE_SOCKET_FILTER, insn_cnt=2, insns=0x7ffea3054260, license="GPL", log_level=0, log_size=0, log_buf=NULL, kern_version=KERNEL_VERSION(0, 0, 0), prog_flags=0, prog_name="", prog_ifindex=0, expected_attach_type=BPF_CGROUP_INET_INGRESS, prog_btf_fd=0, func_info_rec_size=0, func_info=NULL, func_info_cnt=0, line_info_rec_size=0, line_info=NULL, line_info_cnt=0, attach_btf_id=0, attach_prog_fd=0, core_relo_cnt=0, fd_array=NULL, core_relos=NULL, core_relo_rec_size=0, log_true_size=0, prog_token_fd=0}, 148) = 12
+  bpf(BPF_PROG_LOAD, {prog_type=BPF_PROG_TYPE_SOCKET_FILTER, insn_cnt=2, insns=0x7ffea3054390, license="GPL", log_level=0, log_size=0, log_buf=NULL, kern_version=KERNEL_VERSION(0, 0, 0), prog_flags=0, prog_name="", prog_ifindex=0, expected_attach_type=BPF_CGROUP_INET_INGRESS, prog_btf_fd=0, func_info_rec_size=0, func_info=NULL, func_info_cnt=0, line_info_rec_size=0, line_info=NULL, line_info_cnt=0, attach_btf_id=0, attach_prog_fd=0, core_relo_cnt=0, fd_array=NULL, core_relos=NULL, core_relo_rec_size=0, log_true_size=0, prog_token_fd=0, fd_array_cnt=0, signature=NULL, signature_size=0, keyring_id=0}, 168) = 12
+  bpf(BPF_PROG_LOAD, {prog_type=BPF_PROG_TYPE_SOCKET_FILTER, insn_cnt=2, insns=0x7ffea3053f80, license="GPL", log_level=0, log_size=0, log_buf=NULL, kern_version=KERNEL_VERSION(0, 0, 0), prog_flags=0, prog_name="libbpf_nametest", prog_ifindex=0, expected_attach_type=BPF_CGROUP_INET_INGRESS, prog_btf_fd=0, func_info_rec_size=0, func_info=NULL, func_info_cnt=0, line_info_rec_size=0, line_info=NULL, line_info_cnt=0, attach_btf_id=0, attach_prog_fd=0, core_relo_cnt=0, fd_array=NULL, core_relos=NULL, core_relo_rec_size=0, log_true_size=0, prog_token_fd=0}, 148) = 12
+  bpf(BPF_MAP_CREATE, {map_type=BPF_MAP_TYPE_ARRAY, key_size=4, value_size=4, max_entries=1, map_flags=BPF_F_MMAPABLE, inner_map_fd=0, map_name="libbpf_mmap", map_ifindex=0, btf_fd=0, btf_key_type_id=0, btf_value_type_id=0, btf_vmlinux_value_type_id=0, map_extra=0, value_type_btf_obj_fd=0, map_token_fd=0, excl_prog_hash=NULL, excl_prog_hash_size=0}, 92) = 12
+  root@x2:~#
+
+And btf:
+
+  root@x2:~# strace -e openat perf trace -e connect,bind |& grep "/sys/kernel/btf/vmlinux"
+  openat(AT_FDCWD, "/sys/kernel/btf/vmlinux", O_RDONLY) = 12
+  ^C
+  root@x2:~#
+
+And copying the sockaddr parameters according to its addrlen or the cap
+in the augmented bpf, that probably needs to be a bit bigger for local
+sockets:
+
+  ⬢ [acme@toolbx perf-tools-next]$ echo -n /var/run/.heim_org.h5l.kcm-soc | wc -c
+  30
+  ⬢ [acme@toolbx perf-tools-next]$ ls -la /var/run/.heim_org.h5l.kcm-socket
+  srw-rw-rw-. 1 nobody nobody 0 Sep 14 23:13 /var/run/.heim_org.h5l.kcm-socket
+  ⬢ [acme@toolbx perf-tools-next]$
+
+  root@x2:~# perf trace -e connect,bind --max-events 10
+       0.000 ( 0.717 ms): pool-0/29901 connect(fd: 9, uservaddr: { .family: LOCAL, path: /var/run/.heim_org.h5l.kcm-soc }, addrlen: 110) = 0
+       3.733 ( 0.059 ms): pool-0/29901 connect(fd: 10, uservaddr: { .family: LOCAL, path: /var/run/.heim_org.h5l.kcm-soc }, addrlen: 110) = 0
+       8.859 ( 0.054 ms): pool-0/29901 connect(fd: 9, uservaddr: { .family: LOCAL, path: /var/run/.heim_org.h5l.kcm-soc }, addrlen: 110) = 0
+      10.880 ( 0.053 ms): pool-0/29901 connect(fd: 9, uservaddr: { .family: LOCAL, path: /var/run/.heim_org.h5l.kcm-soc }, addrlen: 110) = 0
+    1225.303 ( 0.081 ms): systemd-resolv/103685 connect(fd: 30, uservaddr: { .family: INET6, port: 53, addr: fd55:6f31:c26b::1, scope_id: 4 }, addrlen: 28) = 0
+    1226.000 ( 0.046 ms): systemd-resolv/103685 connect(fd: 31, uservaddr: { .family: INET6, port: 53, addr: fd55:6f31:c26b::1, scope_id: 4 }, addrlen: 28) = 0
+    1371.972 ( 0.055 ms): systemd-resolv/103685 connect(fd: 27, uservaddr: { .family: INET6, port: 53, addr: fd55:6f31:c26b::1, scope_id: 4 }, addrlen: 28) = 0
+    1382.266 ( 0.260 ms): Socket Thread/2663038 connect(fd: 178, uservaddr: { .family: INET, port: 443, addr: 186.192.83.34 }, addrlen: 16) = -1 (unknown) (Operation now in progress)
+    5003.508 ( 0.063 ms): pool-0/29901 connect(fd: 9, uservaddr: { .family: LOCAL, path: /var/run/.heim_org.h5l.kcm-soc }, addrlen: 110) = 0
+    5007.007 ( 0.054 ms): pool-0/29901 connect(fd: 10, uservaddr: { .family: LOCAL, path: /var/run/.heim_org.h5l.kcm-soc }, addrlen: 110) = 0
+  root@x2:~#
+
+Fixes: a68fd6a6cdd309bb ("perf trace: Collect augmented data using BPF")
+Assisted-by: Antigravity:gemini-3.1-pro
+Signed-off-by: Ian Rogers <irogers@google.com>
+Tested-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+Signed-off-by: Arnaldo Carvalho de Melo <acme@redhat.com>
+
+drm/amdgpu: fix ASP 15.0.3 runtime DB offset
+
+ASP 15.0.3 stores the PSP runtime database at a fixed 64KB offset from the IP
+discovery table, not at the legacy offset from the end of VRAM.
+
+Signed-off-by: Yang Wang <kevinyang.wang@amd.com>
+Reviewed-By: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add firmware type retrieval in PSP v15.0.3
+
+Add firmware type retrieval in PSP v15.0.3 to adapt psp fw updates
+
+Signed-off-by: Frank Min <Frank.Min@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+ALSA: ice1712: Fix the error handling via auto-cleanup at probe
+
+We used the auto-cleanup via snd_card_unref() for errors at probe of
+ice1712 driver, but this may be problematic in a subtle way when an
+error happens at snd_card_register(); since snd_card_unref() skips the
+snd_card_disconnect() call, it may miss some resource clearance.
+
+For fixing the issue, use the new __free(snd_card_free) instead, which
+does call snd_card_free() explicitly at errors for avoiding such a
+pitfall.
+
+Fixes: d736eba9c453 ("ALSA: ice1712: Fix the card leak at probe error with the auto-cleanup")
+Link: https://patch.msgid.link/20261001151039.592033-2-tiwai@suse.de
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+ALSA: core: Define auto-cleanup for snd_card_free()
+
+For the errors at the probe time, we'd need to call rather
+snd_card_free() instead of the snd_card_unref() -- the former calls
+explicitly snd_card_disconnect() that cleans up the registered
+devices, etc, while the latter may leak in corner cases.
+
+For convenience, define a new auto-clean with snd_card_free.
+
+Link: https://patch.msgid.link/20261001151039.592033-1-tiwai@suse.de
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+drm/amdgpu: Add support for PSP version 15.0.3
+
+Add support for PSP version 15.0.3
+
+v2: fix psp 15.0.3 C2P message reg access issue
+
+Signed-off-by: Frank Min <Frank.Min@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add mp v15_0_3 ip headers v4
+
+Add header files for mp v15_0_3 register offsets
+and shift masks
+
+v2: Update mp ip headers to LSC version
+v3: Update mp ip headers to BTO version
+v4: Update registers (Alex)
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: add support for lsdma v8
+
+Add support for LSDMA v8
+
+v2: fix wait_pio_status() per Philip's comments.
+
+Reviewed-by: Philip Yang <philip.yang@amd.com>
+Signed-off-by: Likun Gao <Likun.Gao@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add lsdma v8_0_1 ip headers
+
+Add header files for lsdma v8_0_1 register offsets
+and shift masks
+
+v2: Update registers (Alex)
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: add hdp v8 ip block
+
+add hdp v8 ip block
+
+Signed-off-by: Frank Min <Frank.Min@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add hdp v8_0_1 ip headers v3
+
+Add header files for hdp v8_0_1 register offsets
+and shift masks
+
+v2: Update hdp ip headers to BTO version
+v3: Update registers (Alex)
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add smuio v15_0_3 support
+
+Add initial implementation for the new generation of smuio
+
+v2: squash in clock counter changes
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add smuio v15_0_3 ip headers v4
+
+Add header files for smuio v15_0_3 register offsets
+and shift masks
+
+v2: Update smuio ip headers to LSC version
+v3: Update smuio ip headers to BTO version
+v4: Update registers (Alex)
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: fall back to RCC_HW_DEBUG for VF frame buffer size
+
+On some SR-IOV VFs RCC_CONFIG_MEMSIZE reads back 0. Fall back to
+RCC_HW_DEBUG for the frame buffer size in the nbif get_memsize()
+callback and in the early-init paths that read the register directly.
+Only VFs that read back 0 are affected.
+
+Signed-off-by: ZhenGuo Yin <zhenguo.yin@amd.com>
+Reviewed-by: Frank Min <frank.min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add nbif v7_10 support
+
+Add initial implementation for the new generation of nbif
+
+v2: squash in HDP, VPE, RLC/IH, SDMA fixes
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add pcie v6_1_3 ip headers v4
+
+Add header files for pcie v6_1_3 register offsets
+and shift masks
+
+v2: Update pcie ip headers to LSC version
+v3: Update pcie ip headers to BTO version
+v4: Update registers (Alex)
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add nbif v7_10_0 ip headers v4
+
+Add header files for nbif v7_10_0 register headers
+and shift masks
+
+v2: Update nbif ip headers to LSC version
+v3: Update nbif ip headers to BTO version
+v4: Update registers (Alex)
+v5: Squash in SR-IOV updates (Alex)
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/discovery: Add ih v8_0 ip block
+
+Add ih v8_0 ip block
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add ih v8_0 support
+
+Add initial implementation for the new generation of ih
+
+v2: squash in flood control fix
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add osssys v8_0_1 ip headers v3
+
+Add header files for osssys v8_0_1 register offsets
+and shift masks
+
+v2: Update osssys ip headers to BTO version
+v3: Update registers (Alex)
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add soc v2_0 ih client id table
+
+To acommandate the specific ih client for soc v2_0
+
+Signed-off-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Reviewed-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: fix ip discovery table validation
+
+Fix ip discovery table_check, get_mall_info, and get_vcn_info to guard
+on both offset and size being non-zero before parsing.
+
+Signed-off-by: Danijel Slivka <danijel.slivka@amd.com>
+Signed-off-by: ZhenGuo Yin <zhenguo.yin@amd.com>
+Signed-off-by: Lin Cao <lincao12@amd.com>
+Reviewed-by: Frank Min<Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: fix atomics on DF 5.0.2
+
+DF 5.0.2 needs to program DF config register as DF 4.15.x, so
+share the functions, they have the same register layout.
+
+Signed-off-by: Eric Huang <jinhuieric.huang@amd.com>
+Reviewed-by: David Belanger <david.belanger@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Add gc_info_v1_4 table support
+
+Initialize amdgpu_gfx_config using values from
+gc_info_v1_4.
+
+Signed-off-by: Likun Gao <Likun.Gao@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: update FIRMWARE ID for soc24
+
+Update firmware ID for SOC24 to support more firmware.
+
+Signed-off-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Likun Gao <Likun.Gao@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: add debug info for psp ip key mgr ucode
+
+Add debug info for psp ip key mgr ucode.
+
+Signed-off-by: Frank Min <Frank.Min@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: add GDDR7 vram name
+
+Add GDDR7 vram name.
+
+Signed-off-by: Frank Min <Frank.Min@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: use pm_runtime_resume_and_get amdgpu_gem_create_ioctl
+
+This ioctl might trigger GPU work through ttm so make sure the GPU
+is awake.
+
+Signed-off-by: Pierre-Eric Pelloux-Prayer <pierre-eric.pelloux-prayer@amd.com>
+Co-developed-by: Shahyan Soltani <shahyan.soltani@amd.com>
+Signed-off-by: Shahyan Soltani <shahyan.soltani@amd.com>
+Reviewed-by: Christian König <christian.koenig@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/gfx: add a shared gfx pipe reset helper
+
+Serialize GFX recovery with mec.reset_mutex and attempt MES suspend
+before locating a user HQD. Back up collateral kernel rings before reset,
+then resume MES before testing and replaying rebuilt rings.
+
+Allow reset to proceed if suspend fails. Always attempt resume, report
+reset or resume errors, and leave schedulers stopped on failure.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: factor out the MES user queue reset body
+
+Extract mes_userq_reset_hw() for reuse by GFX recovery. Keep reset and
+MES queue removal together, marking the queue HUNG only after both
+operations succeed. The existing reset entry point uses the same helper.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/gfx11: set KMD_QUEUE for kernel gfx queues
+
+Set KMD_QUEUE in the GFX MQD and kernel ring control registers so CP
+preserves kernel IB VMIDs instead of replacing them with the queue VMID.
+Use prop->kernel_queue to distinguish kernel and user MQDs.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/gfx12: set KMD_QUEUE for kernel gfx queues
+
+Set KMD_QUEUE in the GFX MQD and kernel ring control registers so CP
+preserves kernel IB VMIDs instead of replacing them with the queue VMID.
+Use prop->kernel_queue to distinguish kernel and user MQDs.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/mes12: read the gfx user queue VMID for MMIO reset
+
+Read the MES-assigned VMID from CP_GFX_HQD_VMID under srbm_mutex when
+resetting a GFX user queue over MMIO. Kernel queues keep the IB VMID
+supplied by the caller.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/mes11: read the gfx user queue VMID for MMIO reset
+
+Read the MES-assigned VMID from CP_GFX_HQD_VMID under srbm_mutex when
+resetting a GFX user queue over MMIO. Kernel queues keep the IB VMID
+supplied by the caller.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/mes11: restore collateral gfx queues after pipe reset
+
+A pipe reset restarts the shared PFP/ME, but CP firmware dequeues only
+the requested queue. Wait for its CP_VMID_RESET bit and HQD_ACTIVE to
+clear, and return -ETIMEDOUT if recovery does not complete.
+
+Preempt each collateral kernel queue and wait for its HQD to deactivate
+before rebuilding its MQD/ring and remapping it. Leave the guilty kernel
+queue to the outer reset helper.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/mes12: restore collateral gfx queues after pipe reset
+
+A pipe reset restarts the shared PFP/ME, but CP firmware dequeues only
+the requested queue. Wait for its CP_VMID_RESET bit and HQD_ACTIVE to
+clear, and return -ETIMEDOUT if recovery does not complete.
+
+Preempt each collateral kernel queue and wait for its HQD to deactivate
+before rebuilding its MQD/ring and remapping it. Leave the guilty kernel
+queue to the outer reset helper.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/gfx: export amdgpu_gfx_mqd_reset_restore
+
+Expose amdgpu_gfx_mqd_reset_restore() so MES11/12 pipe reset can rebuild
+collateral kernel rings.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/gfx11: implement detect_hung_queue
+
+Implement detect_hung_queue() by matching enabled HQD doorbells over
+MMIO, allowing GFX reset to locate the queue without a MES request.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/gfx12: implement detect_hung_queue
+
+Implement detect_hung_queue() by matching enabled HQD doorbells over
+MMIO, allowing GFX reset to locate the queue without a MES request.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/gfx: add a detect_hung_queue callback
+
+Allow GFX recovery to resolve a doorbell to an HQD (ME, pipe, queue)
+without querying a stalled MES scheduler.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: fix empty fence backup and replay intervals
+
+amdgpu_ring_set_fence_errors_and_reemit() and
+amdgpu_ring_backup_unprocessed_commands() masked last_seq and sync_seq to
+fence-array indices before the loop, then walked a do/while until the two
+indices met. When hardware completed every command before the driver
+signalled the fences, last_seq == sync_seq, but the masked-index do/while
+could not tell that empty interval from a full table and walked the whole
+fence array, backing up and replaying already-completed commands.
+
+Read the raw sequence numbers, return early through amdgpu_fence_process()
+when they are equal, and mask only at the array index. Guard the
+force-completion against a NULL guilty_fence so a non-guilty backup does
+not dereference it.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: support non-guilty job save on ring backup
+
+amdgpu_ring_backup_unprocessed_commands() is also used to preserve a
+ring that carries no guilty command - for example a collateral kernel
+gfx ring that shares the faulting pipe during a gfx user-queue pipe
+reset. Such a ring is backed up with a NULL guilty_fence and all of its
+unprocessed commands must be saved so they can be replayed after the
+reset rebuilds the ring's MQD.
+
+The early-return that skips an already-seen guilty fence compared
+"ring->guilty_fence == guilty_fence", which is also true when both are
+NULL. A non-guilty save therefore hit the early return and left
+ring_backup_entries_to_copy at 0, so the pending commands were dropped
+when the ring was rebuilt.
+
+Guard the early return with a non-NULL guilty_fence so a NULL fence
+never takes it and every unprocessed command is backed up.
+
+Signed-off-by: Jesse Zhang <Jesse.Zhang@amd.com>
+Reviewed-by: Alex Deucher <alexander.deucher@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Delete unimplemented IH soft_reset() code
+
+The soft_reset() function for IH (interrupt handler) blocks
+of Vega and newer have never been implemented, and there are
+no plans to implement them.
+
+Let's delete these functions, they don't do anything and
+also aren't called from anywhere.
+
+Acked-by: Christian König <christian.koenig@amd.com>
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Delete SI/CIK/VI IH soft_reset() code
+
+The code for SI/CIK/VI IH (interrupt handler) IP blocks
+has a soft_reset() function for each block.
+These functions are not called from anywhere and are
+dead code. It's unclear what the original intention
+was or why the IH block would ever need to be reset.
+
+All SI/CIK/VI GPUs have been working well for
+10+ years without ever resetting the IH block
+so it's time to just delete the dead code.
+
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Acked-by: Christian König <christian.koenig@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdkfd: drop KFD_QUEUE_TYPE_DIQ note
+
+Commit e1b73b64271d ("amdkfd: remove DIQ support") removed the
+KFD_QUEUE_TYPE_DIQ enumerator from enum kfd_queue_type but left its
+description behind in the note block.
+
+Fixes: e1b73b64271d ("amdkfd: remove DIQ support")
+Signed-off-by: Lu Yao <yaolu@kylinos.cn>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/pm/si: Check AMD_IS_MOBILITY flag for PPSMC_SYSTEMFLAG_GPIO_DC
+
+Unfortunately, some desktop boards eg. the FirePro D500
+have the HARDWAREDC platform flag set and also have
+a battery power state configured in their VBIOS.
+This makes no sense for a desktop GPU and results in
+incorrect behaviour: the clocks are stuck at lowest.
+
+We observed that the kernel driver can work around
+the issue in two possible ways:
+1. Set PPSMC_SWSTATE_FLAG_DC on all power states
+2. Clear PPSMC_SYSTEMFLAG_GPIO_DC
+
+We think that the PPSMC_SYSTEMFLAG_GPIO_DC flag
+makes the SMC assume it's running on battery even
+though this is a desktop machine with no battery,
+and that's why it doesn't do DPM on power states
+without PPSMC_SYSTEMFLAG_GPIO_DC.
+
+Issue was uncovered by "Fix updating clock limits from
+power states" because previously the limits for the
+battery state were not tracked separately. However,
+battery power state has lower frequencies and voltages,
+so the kernel doesn't set the DC flag on the current
+power state anymore. That causes the SMC to be stuck
+on the lowest clocks.
+
+Let's clear PPSMC_SYSTEMFLAG_GPIO_DC on desktop GPUs.
+We can use the AMD_IS_MOBILITY flag to determine that.
+
+Fixes: e6c5d36756e7 ("drm/amd/pm/si: Fix updating clock limits from power states")
+Closes: https://gitlab.freedesktop.org/mesa/mesa/-/work_items/16352
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Reviewed-by: Mario Limonciello <mario.limonciello@amd.com>
+Link: https://patch.msgid.link/20260923120354.1027996-1-timur.kristof@gmail.com
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+ drm/amd/display: fix dml-wrapper file discovery for out-of-tree builds
+
+Anchor the object search to the DML wrapper top-level Makefile directory.
+This allows source files in subdirectories to be properly discovered and
+compiled with the required FPU CFLAGS, fixing SSE compilation errors.
+
+Signed-off-by: Prike Liang <Prike.Liang@amd.com>
+Reviewed-by: Leo Li <sunpeng.li@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: enlarge the waiting time for psp cmd
+
+Just wait longer for psp command to complete.
+
+Signed-off-by: Shiwu Zhang <shiwu.zhang@amd.com>
+Signed-off-by: Mukul Joshi <mukul.joshi@amd.com>
+Reviewed-by: Hawking Zhang <Hawking.Zhang@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: disable XNACK replay for all VMIDs on GC 12.1.0 A0
+
+XNACK is not supported on A0. Updating RETRY_DISABLE only for the VMID
+in use gives unreliable control, so all VMIDs must be programmed
+identically.
+
+Set SH_MEM_CONFIG.RETRY_DISABLE = 1 on rev_id 0 for every VMID in both
+constants init and compute VMID init, so XNACK replay is off from device
+boot up.
+
+Signed-off-by: Alex Sierra <alex.sierra@amd.com>
+Reviewed-by: Mukul Joshi <mukul.joshi@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu: Delete unimplemented DM soft_reset() code
+
+The soft_reset() function for the DCE / DCN blocks
+has never been implemented, and there are no
+plans to implement it.
+
+Let's delete this function, it doesn't do anything and
+also isn't called from anywhere.
+
+Acked-by: Christian König <christian.koenig@amd.com>
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Mark DCE 6.4 as not APU
+
+DCE 6.4 is found in Oland chips, which were advertised
+as low-end gaming GPUs in 2013~2015 and then have been
+sold as low-end workstation GPUs until 2017~2019.
+
+These are not APUs.
+
+Fixes: 7c15fd86aaec ("drm/amd/display: dc/dce: add initial DCE6 support (v10)")
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Reviewed-by: Mario Limonciello <mario.limonciello@amd.com>
+Link: https://patch.msgid.link/20260923122033.1046651-3-timur.kristof@gmail.com
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Fix fast updates on DCE 8.1
+
+DCE8 should use legacy fast updates.
+This was already set for DCE 8.0 and 8.3, but it seems
+that DCE 8.1 (found in Kaveri chips) was forgotten.
+
+This fix should be backported to all kernel versions that
+have "Refactor fast update to use new HWSS build sequence",
+but this patch won't apply cleanly to older kernels due to
+another refactor in "Remove dc param from check_update".
+
+Fixes: 0baae6246307 ("drm/amd/display: Refactor fast update to use new HWSS build sequence")
+Fixes: 9ec11bb842b6 ("drm/amd/display: Remove dc param from check_update")
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Reviewed-by: Mario Limonciello <mario.limonciello@amd.com>
+Link: https://patch.msgid.link/20260923122033.1046651-2-timur.kristof@gmail.com
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Fix fast updates on DCE 6.x
+
+DCE6 should use legacy fast updates, just like all DCE8 - DCN2.
+Set that flag for DCE 6.0, 6.1 and 6.4 (all DCE6 versions).
+
+Technically DCE6 should have been included when the fast update
+code was refactored, but it just happened to work until now.
+
+A recent commit "Attach only plane updates that actually changed"
+has exposed this issue because with that commit, DC accidentally
+took the new fast update code path for DCE6 as well, which caused
+it to boot into a black screen with a flip done timeout.
+
+This fix should be backported to all kernel versions that
+have "Refactor fast update to use new HWSS build sequence",
+but this patch won't apply cleanly to older kernels due to
+another refactor in "Remove dc param from check_update".
+
+Fixes: 0baae6246307 ("drm/amd/display: Refactor fast update to use new HWSS build sequence")
+Fixes: 9ec11bb842b6 ("drm/amd/display: Remove dc param from check_update")
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Reviewed-by: Mario Limonciello <mario.limonciello@amd.com>
+Link: https://patch.msgid.link/20260923122033.1046651-1-timur.kristof@gmail.com
+Signed-off-by: Mario Limonciello <mario.limonciello@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: Preserve eDP mode on initial ASSR failure
+
+Commit 56d8ce9d8c17 ("drm/amd/display: Apply correct panel mode when
+reinitializing hardware") made ASSR failure fall back to the default panel
+mode unless eDP mode had previously been applied.
+
+However, dc_link is zero-initialized and DP_PANEL_MODE_DEFAULT is zero.
+Before the first call to dp_set_panel_mode(), panel_mode therefore looks
+like a previously applied default mode. If ASSR setup fails during the
+first link training attempt, the driver incorrectly trains the eDP link
+using the default scrambling mode.
+
+On a Google Vilboz Chromebook running self-built coreboot firmware and
+PSP verstage, this leaves the panel mostly black with corrupted output
+along the top edge.
+
+Track whether panel_mode has actually been initialized, and only consult
+the saved mode after it has been applied. This retains the recovery
+behavior while preserving eDP mode during initial link training.
+
+Fixes: 56d8ce9d8c17 ("drm/amd/display: Apply correct panel mode when reinitializing hardware")
+Assisted-by: Pi:gpt-5.6-sol
+Reviewed-by: George Zhang <george.zhang@amd.com>
+Reviewed-by: Alex Hung <alex.hung@amd.com>
+Signed-off-by: Arthur Heymans <arthur@aheymans.xyz>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+usb: f81604: fix struct f81604_int_data size mismatch
+
+The struct f81604_int_data defines 9 bytes of interrupt data:
+- Byte 0: Status register (sr)
+- Byte 1: Interrupt register (isrc)
+- Byte 2: Interrupt enable register (ier)
+- Byte 3: Arbitration lost capture (alc)
+- Byte 4: Error code capture (ecc)
+- Byte 5: Error warning limit register (ewlr)
+- Byte 6: RX error counter (rxerr)
+- Byte 7: TX error counter (txerr)
+- Byte 8: Reserved (val)
+
+The hardware sends exactly 9 bytes for the interrupt endpoint.
+However, the struct was defined with __aligned(4) attribute which
+caused the compiler to pad the struct to 12 bytes.
+
+This causes a problem in f81604_read_int_callback() where the short
+URB check compares urb->actual_length against sizeof(*data). When
+sizeof(struct f81604_int_data) is 12 but the hardware only sends 9
+bytes, the check fails and valid interrupt messages are discarded.
+
+This results in the driver only being able to transmit once because
+the TX complete interrupt is never processed.
+
+Fix this by removing the __aligned(4) attribute so the struct size
+matches the actual hardware data size of 9 bytes.
+
+Fixes: 7299b1b39a25 ("can: usb: f81604: handle short interrupt urb messages properly")
+Cc: stable@vger.kernel.org
+Reported-by: Dynetrex, Admin <admin@dynetrex.com>
+Closes: https://lore.kernel.org/all/A3834A07-5639-4779-844F-C5843DFC3928@dynetrex.com/
+Signed-off-by: Ji-Ze Hong (Peter Hong) <peter_hong@fintek.com.tw>
+Acked-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+Tested-by: Drew Willey <dwilley@google.com>
+Link: https://patch.msgid.link/20260824-f81604-fix-v2-1-fc9be5581394@fintek.com.tw
+Signed-off-by: Marc Kleine-Budde <mkl@pengutronix.de>
+
+drm/amd/display: Default HDMI RGB output to limited range on CTA modes
+
+With the Broadcast RGB property at Automatic,
+amdgpu_dm_get_output_color_space() selects COLOR_SPACE_SRGB for RGB
+output, so DC neither compresses the pixels nor, without a QS-capable
+sink, signals full range in the AVI InfoFrame. A sink that follows
+CTA-861 treats the default quantization of a CTA video format as limited
+and expands 16-235 to 0-255: everything below 16 is crushed to black,
+everything above 235 clips.
+
+Follow the CTA-861 default for Automatic instead, as the DRM HDMI state
+helper (hdmi_is_limited_range()) and i915 do: limited range on an HDMI
+sink for CTA modes other than 640x480, full range elsewhere. Full and
+Limited keep their explicit meaning. The same rule applies to the
+BT.2020 RGB branch. With commit 892659399f64 ("drm/amd/display:
+Propagate HDMI RGB quantization selectability") the AVI InfoFrame then
+carries the matching Q value on sinks that support selection.
+
+Measured on a Radeon RX 7600 (DCN 3.2.1) driving a JVC DLA-RS4100 at
+1920x1080p24 RGB 12 bpc: the sink reports the signal as limited range
+while the picture shows crushed shadows; rendering limited range in the
+client makes it match a reference source.
+
+The KUnit fixtures that reach amdgpu_dm_get_output_color_space() now
+carry a connector, since Automatic reads its display_info, and five
+cases cover the new rule.
+
+Closes: https://gitlab.freedesktop.org/drm/amd/-/issues/5796
+Reviewed-by: George Zhang <george.zhang@amd.com>
+Signed-off-by: Adrian Betschart <adrian.betschart@cinemaone.ch>
+Assisted-by: Claude Code:claude-fable-5-1
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: drop INLINE_IFN_KUNIT
+
+This helper was originally static inline. INLINE_IFN_KUNIT only added
+inline for KUnit builds, which dropped that hint from production.
+
+There is no equivalent in kunit/visibility.h, and tests do not need
+one: they call the exported symbol from another translation unit.
+Use an unconditional inline with VISIBLE_IF_KUNIT instead so
+production stays static inline.
+
+kernel-doc already strips inline, so the dedicated xform can go too.
+
+Reviewed-by: George Zhang <george.zhang@amd.com>
+Signed-off-by: Albert Esteve <aesteve@redhat.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amdgpu/gmc: Use amdgpu_gmc_handle_retry_fault() for GMC v12.1
+
+Use the same helper for GMC v12.1 that is used by other
+GMC IP block versions.
+
+No functional changes intended. Just code cleanup.
+
+Signed-off-by: Timur Kristóf <timur.kristof@gmail.com>
+Reviewed-by: Tvrtko Ursulin <tvrtko.ursulin@igalia.com>
+Acked-by: Christian König <christian.koenig@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+drm/amd/display: replace EXPORT_IF_KUNIT with EXPORT_SYMBOL_IF_KUNIT
+
+Switch exports of KUnit-only helpers to EXPORT_SYMBOL_IF_KUNIT.
+
+Unlike EXPORT_IF_KUNIT, which used EXPORT_SYMBOL(), the standard
+macro places symbols in the EXPORTED_FOR_KUNIT_TESTING namespace.
+Add MODULE_IMPORT_NS() to the AMD DC test files so loadable tests
+can still resolve those helpers.
+
+Suggested-by: Maxime Ripard <mripard@kernel.org>
+Reviewed-by: George Zhang <george.zhang@amd.com>
+Signed-off-by: Albert Esteve <aesteve@redhat.com>
+Tested-by: Dan Wheeler <daniel.wheeler@amd.com>
+Signed-off-by: Alex Deucher <alexander.deucher@amd.com>
+
+ARM: dts: imx6dl-phytec-mira: Add phyBOARD-Mira-i.MX6DL with eMMC
+
+Add device-tree for PHYTEC phyBOARD-Mira-i.MX6 DL board with eMMC. The
+variant with NAND storage is already present in-tree. Now let's add the
+eMMC variant for which the compatible string "imx6dl-pbac06-emmc"
+already exists too but was not used until now.
+
+Signed-off-by: Primoz Fiser <primoz.fiser@norik.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+can: fix unique skb identifier regression under RPS
+
+Commit d4fb6514ff8e ("can: use skb hash instead of private variable in
+headroom") moved the per-skb unique identifier used for raw_rcv()
+duplicate detection into skb->hash.
+
+With RPS enabled, get_rps_cpu() calls skb_get_hash() before the frame
+reaches the CAN subsystem. Since CAN skbs have no L3/L4 headers, the
+flow dissector assigns every CAN frame the same non-zero software
+hash. can_set_skb_uid() only generated a new identifier when
+skb->hash was 0, so it kept this constant hash. When the SLAB
+allocator later reused the same skb address, raw_rcv() mistook the
+next legitimate frame for a duplicate and dropped it.
+
+Fix this by storing the CAN UID in the CAN skb extension
+(struct can_skb_ext::can_skb_uid) instead of skb->hash, decoupling it
+from any hash the network stack may compute. can_set_skb_uid() keeps
+its "assign only if unset" behaviour, which preserves UIDs set before
+transmission (e.g. by isotp to identify echo frames) across the local
+loopback path.
+
+Frames whose extension is shared with another clone (e.g. via tc mirred
+or netem duplicate) are given a private extension copy before the UID
+is assigned, so that independently received skb clones from real CAN
+interfaces (can_skb_uid = 0) don't end up with the same UID.
+The limitation that tc mirred/netem skb duplicates might be dropped in
+raw_rcv for looped back isotp echo frame skbs is accepted. There is no
+valid use-case for tc mirred or netem together with isotp which is not
+capable to operate on different CAN interfaces simultaneously.
+For routing and modifying CAN frames together with isotp use can-gw.
+
+can-gw and vxcan additionally clear the UID of forwarded/duplicated
+frames so each newly routed frame gets its own unique identifier.
+
+Fixes: d4fb6514ff8e ("can: use skb hash instead of private variable in headroom")
+Reported-by: Joerg Willmann <joe@clnt.de>
+Closes: https://lore.kernel.org/linux-can/2859AD3D-C805-41A0-9036-C5E8EE152419@clnt.de/
+Cc: stable@vger.kernel.org
+Tested-by: Oliver Hartkopp <socketcan@hartkopp.net>
+Tested-by: Joerg Willmann <joe@clnt.de>
+Signed-off-by: Oliver Hartkopp <socketcan@hartkopp.net>
+Link: https://patch.msgid.link/20261001115724.27192-1-socketcan@hartkopp.net
+Signed-off-by: Marc Kleine-Budde <mkl@pengutronix.de>
+
+can: dev: init_can_skb(): restore skb header initialization
+
+Commit 9f10374bb024 ("can: remove private CAN skb headroom infrastructure")
+removed the skb_reset_mac_header()/skb_reset_network_header()/
+skb_reset_transport_header() calls from init_can_skb(). As a result, RX
+skbs from alloc_can_skb() and friends again carry mac_header = 0xFFFF.
+When such an skb reaches packet_rcv_spkt() (SOCK_PACKET), the push length
+calculation overflows and triggers skb_under_panic -> kernel BUG -> full
+machine panic.
+
+The same issue was originally reported in 2014 on linux-can and fixed by
+commit 969439016d2c ("can: add missing initialisations in CAN related
+skbuffs"). packet_rcv_spkt() itself has never been hardened: only
+packet_rcv() and tpacket_rcv() gained dev_has_header() checks in
+commit d549699048b4 ("net/packet: fix packet receive on L3 devices
+without visible hard header").
+
+Fixes: 9f10374bb024 ("can: remove private CAN skb headroom infrastructure")
+Cc: stable@vger.kernel.org
+Reviewed-by: Oliver Hartkopp <socketcan@hartkopp.net>
+Acked-by: Oliver Hartkopp <socketcan@hartkopp.net>
+Signed-off-by: zjamg <ndaugoing@gmail.com>
+Tested-by: Quchaosheng <quchaosheng000406@163.com>
+Link: https://patch.msgid.link/20260917123716.63116-1-ndaugoing@gmail.com
+Reported-by: Shaunak Datar <shaunakkdatar@gmail.com>
+Closes: https://lore.kernel.org/all/20260918151606.765490-1-shaunakkdatar@gmail.com
+Signed-off-by: Marc Kleine-Budde <mkl@pengutronix.de>
+
+arm64: dts: qcom: shikra-cqs/cqm: Add PMIC thermal support for Shikra IQ2390S SoM platform
+
+Add ADC channels for system thermistors, used for thermal mitigation.
+Add ADC_TM nodes for pa/quiet/msm thermistors and also thermal zones
+for them.
+
+Co-developed-by: Rakesh Kota <rakesh.kota@oss.qualcomm.com>
+Signed-off-by: Rakesh Kota <rakesh.kota@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Signed-off-by: Jishnu Prakash <jishnu.prakash@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260911-shikra_adc_support-v6-4-e4b2da5cd55c@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+arm64: dts: qcom: shikra-cqs/cqm: Add PMIC thermal support for Shikra CQ2390M SoM platform
+
+Add ADC channels for pa, quiet and msm thermistors along with
+their ADC thermal bridge nodes and thermal zones for PMIC
+thermal mitigation.
+
+Co-developed-by: Rakesh Kota <rakesh.kota@oss.qualcomm.com>
+Signed-off-by: Rakesh Kota <rakesh.kota@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Signed-off-by: Jishnu Prakash <jishnu.prakash@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260911-shikra_adc_support-v6-3-e4b2da5cd55c@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+arm64: dts: qcom: pm8005: Add temp alarm node
+
+Add temperature alarm node along with thermal zone used
+for PMIC thermal mitigation.
+
+Co-developed-by: Rakesh Kota <rakesh.kota@oss.qualcomm.com>
+Signed-off-by: Rakesh Kota <rakesh.kota@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Signed-off-by: Jishnu Prakash <jishnu.prakash@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260911-shikra_adc_support-v6-2-e4b2da5cd55c@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+arm64: dts: qcom: pm4125: Add VADC and temp alarm nodes
+
+Add VADC node with some channels under it, for voltage and
+temperature readings. Add temperature alarm node, used for
+PMIC thermal mitigation.
+
+Co-developed-by: Rakesh Kota <rakesh.kota@oss.qualcomm.com>
+Signed-off-by: Rakesh Kota <rakesh.kota@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Signed-off-by: Jishnu Prakash <jishnu.prakash@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260911-shikra_adc_support-v6-1-e4b2da5cd55c@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+arm64/cpufeature: Drop redundant define(ID_AA64MMFR0..._SUPPORTED_LPA2)
+
+ID_AA64MMFR0_EL1_TGRAN_2_SUPPORTED_LPA2 is always defined as 0x3. Hence any
+defined() test on the macro always going to be evaluated as true. Hence the
+very test itself is redundant and can be dropped off safely.
+
+Although similar defined(ID_AA64MMFR0_EL1_TGRAN_LPA2) test is retained back
+as the macro does depend on the configured granule size.
+
+Cc: Will Deacon <will@kernel.org>
+Cc: Ryan Roberts <ryan.roberts@arm.com>
+Cc: linux-arm-kernel@lists.infradead.org
+Cc: linux-kernel@vger.kernel.org
+Signed-off-by: Anshuman Khandual <anshuman.khandual@arm.com>
+Signed-off-by: Catalin Marinas <catalin.marinas@arm.com>
+
+ARM: dts: imx50: add support for Amazon Kindle 4 (Yoshi)
+
+Add initial device tree for the Amazon Kindle 4 non-touch e-reader
+(codename "yoshi", mainboard marked E01100), based on the i.MX50 SoC.
+
+This enables the console (UART1) and internal eMMC (eSDHC3), tested
+booting to a full Arch Linux ARM userspace with systemd on real
+hardware.
+
+Signed-off-by: Andrii Salivon <andrijsalivon@plajta.eu>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+dt-bindings: arm: fsl: add Amazon Kindle 4 (Yoshi)
+
+Add the amazon,yoshi compatible string for the Amazon Kindle 4
+non-touch e-reader to the i.MX50 board list.
+
+Signed-off-by: Andrii Salivon <andrijsalivon@plajta.eu>
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+f2fs: fix to set sbi->log_blocksize in advance
+
+syzbot reported a shift-out-of-bounds in __f2fs_commit_super():
+
+UBSAN: shift-out-of-bounds in fs/f2fs/super.c:3950:27
+shift exponent 4294967287 is too large for 64-bit type 'sector_t'
+(aka 'unsigned long long')
+CPU: 1 UID: 0 PID: 5622 Comm: syz-executor329 Not tainted
+Call Trace:
+ <TASK>
+ dump_stack_lvl+0xe8/0x150 lib/dump_stack.c:120
+ ubsan_epilogue+0xa/0x30 lib/ubsan.c:233
+ __ubsan_handle_shift_out_of_bounds+0x36d/0x400 lib/ubsan.c:494
+ __f2fs_commit_super+0x43e/0x4d0 fs/f2fs/super.c:3950
+ sanity_check_area_boundary+0x7c5/0xe20 fs/f2fs/super.c:4040
+ sanity_check_raw_super fs/f2fs/super.c:4215 [inline]
+ read_raw_super_block fs/f2fs/super.c:4625 [inline]
+ f2fs_fill_super+0x1920/0x7fa0 fs/f2fs/super.c:5160
+
+Commit b32d4bdbae61 ("f2fs: parameterize sector conversion macros")
+parameterized SECTOR_FROM_BLOCK() with sbi->log_blocksize, where
+F2FS_LOG_SECTORS_PER_BLOCK(sbi) evaluates to (sbi->log_blocksize - 9).
+
+During mount, read_raw_super_block() calls sanity_check_raw_super()
+before sbi->log_blocksize is initialized in init_sb_info(). If the
+image requires alignment fixing (main_end_blkaddr < seg_end_blkaddr),
+sanity_check_area_boundary() updates raw_super->segment_count and calls
+__f2fs_commit_super() to write back the superblock.
+
+At this point, sbi->log_blocksize is still zero, leading to an underflow
+in (0 - 9) = 4294967287 and triggering UBSAN shift-out-of-bounds when
+computing SECTOR_FROM_BLOCK(sbi, folio->index).
+
+Fix this by initializing sbi->log_blocksize from raw_super->log_blocksize
+prior to calling __f2fs_commit_super() in sanity_check_area_boundary().
+Note that raw_super->log_blocksize has already been validated against
+PAGE_SHIFT earlier in sanity_check_raw_super().
+
+Fixes: b32d4bdbae61 ("f2fs: parameterize sector conversion macros")
+Reported-by: syzbot+dfcbc1741488709db4b2@syzkaller.appspotmail.com
+Closes: https://syzkaller.appspot.com/bug?extid=dfcbc1741488709db4b2
+Signed-off-by: Chao Yu <chao@kernel.org>
+Signed-off-by: Jaegeuk Kim <jaegeuk@kernel.org>
+
+f2fs: fix to check continuousness in f2fs_sync_meta_pages() correctly
+
+In f2fs_sync_meta_pages(), whenever i becomes zero inside while loop,
+below check may be skipped, it failed to check the continuousness:
+
+	if (nr_to_write != LONG_MAX && i != 0 &&
+		folio->index != prev +
+		folio_nr_pages(fbatch.folios[i-1])) {
+
+Cc: stable@kernel.org
+Fixes: 580e7a492608 ("f2fs: convert f2fs_sync_meta_pages() to use filemap_get_folios_tag()")
+Signed-off-by: Chao Yu <chao@kernel.org>
+Signed-off-by: Jaegeuk Kim <jaegeuk@kernel.org>
+
+f2fs: cache: pin cached block in f2fs_unlock_cache()
+
+During asynchronous read readahead (e.g., in f2fs_ra_node_cache()), the
+caller drops its own reference via f2fs_put_cache(entry, false) immediately
+after issuing the read bio, leaving only the radix tree holding an active
+reference during I/O flight.
+
+In f2fs_unlock_cache(), clear_and_wake_up_bit() executes two steps:
+1. clear_bit_unlock(F2FS_BLOCK_LOCKED, &entry->state): clears the bit.
+2. wake_up_bit(&entry->state, F2FS_BLOCK_LOCKED): hashes &entry->state
+   to find the waitqueue and wake sleeping waiters.
+
+Once step 1 clears the bit, a concurrent waiter in f2fs_lock_cache()
+(such as in f2fs_truncate_cache() or f2fs_drop_cache()) is immediately
+unblocked. The waiter can acquire the lock, delete the entry from the
+radix tree, drop the remaining reference, and kfree() the entry before
+step 2 completes. This causes wake_up_bit() to dereference freed memory:
+
+CPU 0 (Read I/O completion)         CPU 1 (f2fs_drop_cache / Truncation)
+- f2fs_cache_read_end_io()
+ - f2fs_unlock_cache(entry)
+  - clear_and_wake_up_bit()
+   - clear_bit_unlock(LOCKED)
+   : bit is cleared!
+                                    - f2fs_lock_cache(entry)
+                                    : acquires lock!
+                                    - f2fs_truncate_locked_cache(entry)
+                                     - radix_tree_delete(&cache->root, ...)
+                                     - entry->cache = NULL;
+                                     - atomic_dec(&entry->refcount);
+                                    - f2fs_unlock_cache(entry);
+                                    - f2fs_put_cache(entry, false);
+                                     - atomic_dec_and_test(&refcount) == 0
+                                     - f2fs_do_free_cache(entry)
+                                      - kfree(entry->data);
+                                      - kfree(entry); <--- FREED!
+   - smp_mb__after_atomic()
+   - wake_up_bit(&entry->state, ...)
+   : Dereferences &entry->state on freed entry! (UAF)
+
+Like commit ("f2fs: cache: pin cached block in f2fs_end_cache_writeback()"),
+acquire a temporary reference via f2fs_cache_get() before clear_and_wake_up_bit()
+and release it with f2fs_cache_put() once wake_up_bit() completes.
+
+This fixes commit 399410a90ca7 ("f2fs: cache: implement metadata cache")
+
+Signed-off-by: Chao Yu <chao@kernel.org>
+Signed-off-by: Jaegeuk Kim <jaegeuk@kernel.org>
+
+f2fs: cache: pin cached block in f2fs_end_cache_writeback()
+
+Like page cache folios, writeback does not hold an active reference on
+the cached block during I/O flight, relying instead on truncation or
+shrinker callers to wait on F2FS_BLOCK_WRITEBACK before releasing the entry.
+
+However, in f2fs_end_cache_writeback(), clear_and_wake_up_bit() executes
+two distinct steps:
+1. clear_bit_unlock(F2FS_BLOCK_WRITEBACK, &entry->state): clears the bit.
+2. wake_up_bit(&entry->state, F2FS_BLOCK_WRITEBACK): hashes &entry->state
+   to look up the waitqueue and wakes waiting tasks.
+
+Once step 1 clears the bit, a concurrent waiter in f2fs_do_truncate_cache()
+or f2fs_do_shrink_cache() is immediately unblocked. The waiter can proceed
+to delete the entry from the radix tree, drop the final reference, and
+kfree() the entry before step 2 finishes, causing wake_up_bit() to access
+freed memory:
+
+CPU 0 (I/O completion)               CPU 1 (Truncation / Shrinker)
+- f2fs_cache_write_end_io()
+ - f2fs_end_cache_writeback(entry)
+  - clear_and_wake_up_bit()
+   - clear_bit_unlock(WRITEBACK)
+   : bit is cleared!
+                                     - f2fs_do_truncate_cache(entry)
+                                      - f2fs_cache_wait_writeback(entry)
+                                      : sees WRITEBACK cleared!
+                                      - radix_tree_delete(&cache->root, ...)
+                                      - f2fs_put_cache(entry, true)
+                                       - atomic_dec_and_test(&refcount) == 0
+                                       - f2fs_do_free_cache(entry)
+                                        - kfree(entry->data);
+                                        - kfree(entry); <--- FREED!
+   - smp_mb__after_atomic()
+   - wake_up_bit(&entry->state, ...)
+   : Dereferences &entry->state on freed entry! (UAF)
+
+Mirror the logic in folio_end_writeback() by acquiring a temporary reference
+via f2fs_cache_get() before clear_and_wake_up_bit() and releasing it with
+f2fs_cache_put() once wake_up_bit() completes. This guarantees the entry
+can not be freed until wake_up_bit() has finished.
+
+This fixes commit 399410a90ca7 ("f2fs: cache: implement metadata cache").
+
+Signed-off-by: Chao Yu <chao@kernel.org>
+Signed-off-by: Jaegeuk Kim <jaegeuk@kernel.org>
+
+rust_binder: add transaction_log and failed_transaction_log
+
+Implement the binder_logs/transaction_log and
+binder_logs/failed_transaction_log binderfs files in Rust Binder,
+matching the circular 32-entry transaction logs in C Binder.
+
+Example output from /dev/binderfs/binder_logs/transaction_log:
+
+  261251: call  from 6157:6171 to 391:0 context binder node 170 handle 34 size 256:0 ret 0/0 l=0
+  261254: async from 606:783 to 669:0 context binder node 2048 handle 2 size 144:0 ret 0/0 l=0
+  261255: reply from 391:552 to 6157:6171 context binder node 0 handle -1 size 2436:8 ret 0/0 l=0
+
+Example output from /dev/binderfs/binder_logs/failed_transaction_log:
+
+  194556: async from 6646:6853 to 7452:0 context binder node 177682 handle 450 size 160:0 ret 29189/0 l=process.rs:1081
+  194846: reply from 6646:6775 to 7452:7544 context binder node 0 handle -1 size 8:0 ret 29201/0 l=process.rs:1081
+  201573: call  from 7771:7793 to 6646:0 context binder node 198883 handle 28 size 0:0 ret 29189/0 l=process.rs:1081
+
+Unlike C Binder, which writes to log entries without a lock using memory
+barriers (smp_wmb/smp_rmb) and a debug_id_done field, each
+TransactionLog uses an atomic index cursor with 32 cacheline-aligned
+SpinLock<TransactionLogEntry> slots initialized in BinderModule::init
+via SetOnce<_>. Using a SpinLock per slot avoids data races (such as
+tearing when the ring buffer wraps around while an entry is being
+printed) without requiring atomic accesses for every field, and has very
+low risk of contention: concurrent transactions are spread across 32
+separate cacheline-aligned locks, each lock is only held briefly for a
+fixed-size copy, and two writers only contend on a slot if 32
+transactions occur before a single copy completes.
+
+Assisted-by: LLM
+Signed-off-by: Alice Ryhl <aliceryhl@google.com>
+Link: https://patch.msgid.link/20261001141114.2731136-1-aliceryhl@google.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+ARM: dts: imx6qdl: phycore-som: Add custom volt/freq table
+
+The PHYTEC phyCORE-i.MX6QDL SOM-modules are operating with a slightly
+different voltage and frequency values in contrast to the generic
+i.MX6Q/DL tables. The values have been adjusted to achieve the most
+stable condition for the PHYTEC-modules. Introduce imx6q- and
+imx6dl-phycore dtsi files with the modified power tables.
+
+Signed-off-by: Yunus Bas <y.bas@phytec.de>
+Signed-off-by: Primoz Fiser <primoz.fiser@norik.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+ARM: dts: imx6dl: Add a label to cpu1 node
+
+The cpu1 is missing a label for further reference. Since cpu0 has
+already a label, add also one for cpu1 node, so it can be referenced to
+add or modify cpu specific properties the same way as cpu0.
+
+Signed-off-by: Yunus Bas <y.bas@phytec.de>
+Signed-off-by: Primoz Fiser <primoz.fiser@norik.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+module: Remove the error-injection.h include from linux/module.h
+
+linux/module.h appears in roughly 15k #include directives across the
+kernel. This makes it a "hot" header, so it should avoid pulling in
+unnecessary definitions.
+
+The header currently includes linux/error-injection.h to obtain the
+definition of `struct error_injection_entry`. However, this is unnecessary
+because the type is only referenced in the file as a pointer, for which an
+incomplete type is sufficient.
+
+Remove the linux/error-injection.h include from linux/module.h and add it
+to kernel/module/main.c instead, where
+`sizeof(struct error_injection_entry)` is actually needed.
+
+Reviewed-by: Aaron Tomlin <atomlin@atomlin.com>
+Signed-off-by: Petr Pavlu <petr.pavlu@suse.com>
+
+drm/xe: Include error-injection.h for ALLOW_ERROR_INJECTION()
+
+Several drivers/gpu/drm/xe/*.c files use ALLOW_ERROR_INJECTION(), which is
+defined in asm-generic/error-injection.h. They currently rely on this
+header being included indirectly through linux/module.h ->
+linux/error-injection.h.
+
+Add the missing includes in preparation for removing the
+linux/error-injection.h include from linux/module.h.
+
+Remove also the linux/fault-injection.h include, which commit 91b2c42c214f
+("drm/xe: Use fault injection infrastructure to find issues at probe time")
+mistakenly used to provide the definition of ALLOW_ERROR_INJECTION().
+
+Reviewed-by: Francois Dugast <francois.dugast@intel.com>
+Signed-off-by: Petr Pavlu <petr.pavlu@suse.com>
+
+drm/i915: Include error-injection.h for ALLOW_ERROR_INJECTION()
+
+Several drivers/gpu/drm/i915/*.c files use ALLOW_ERROR_INJECTION(), which
+is defined in asm-generic/error-injection.h. They currently rely on this
+header being included indirectly through linux/module.h ->
+linux/error-injection.h.
+
+Add the missing includes in preparation for removing the
+linux/error-injection.h include from linux/module.h.
+
+Reviewed-by: Francois Dugast <francois.dugast@intel.com>
+Acked-by: Jani Nikula <jani.nikula@intel.com>
+Signed-off-by: Petr Pavlu <petr.pavlu@suse.com>
+
+syscalls: Include error-injection.h for ALLOW_ERROR_INJECTION()
+
+include/linux/compat.h and include/linux/syscalls.h use
+ALLOW_ERROR_INJECTION(), which is defined in asm-generic/error-injection.h.
+They currently rely on that header being included indirectly through other
+files, typically via linux/module.h -> linux/error-injection.h.
+
+Add the missing include in preparation for removing the
+linux/error-injection.h include from linux/module.h.
+
+Signed-off-by: Petr Pavlu <petr.pavlu@suse.com>
+
+net: Include error-injection.h for ALLOW_ERROR_INJECTION()
+
+drivers/net/netdevsim/tc.c and net/core/skb_fault_injection.c use
+ALLOW_ERROR_INJECTION(), which is defined in asm-generic/error-injection.h.
+They currently rely on this header being included indirectly through
+linux/module.h -> linux/error-injection.h.
+
+Add the missing include in preparation for removing the
+linux/error-injection.h include from linux/module.h.
+
+Signed-off-by: Petr Pavlu <petr.pavlu@suse.com>
+
+block: Include error-injection.h for ALLOW_ERROR_INJECTION()
+
+block/blk-core.c uses ALLOW_ERROR_INJECTION(), which is defined in
+asm-generic/error-injection.h. It currently relies on this header being
+included indirectly through linux/module.h -> linux/error-injection.h.
+
+Add the missing include in preparation for removing the
+linux/error-injection.h include from linux/module.h.
+
+Reviewed-by: Jens Axboe <axboe@kernel.dk>
+Signed-off-by: Petr Pavlu <petr.pavlu@suse.com>
+
+arm64: dts: imx95-tqma9596sa: Add thermal zones
+
+These PMIC sensors are provided by the SCMI firmware and are independent
+from the mainboard.
+
+Signed-off-by: Alexander Stein <alexander.stein@ew.tq-group.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+arm64: dts: imx95-tqma9596sa-mb-smarc-2.dts: improve SD reset pulse
+
+SD card spec says that at least 1 msec of power cut is needed
+to reset an SD card. This is needed to get out of UHS-I mode.
+
+In fact this pulse length alone is far too short in real world
+environment due to capacitance etc. Implement a longer pulse using
+regulator settings: 200 msec as working for other SoM using MB-SMARC-2.
+
+Signed-off-by: Markus Niebel <Markus.Niebel@ew.tq-group.com>
+Signed-off-by: Alexander Stein <alexander.stein@ew.tq-group.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+staging: rtl8723bs: Remove manual ifname allocation
+
+The manual ifname allocation via dev_alloc_name() is redundant because
+the networking core handles interface naming automatically during
+register_netdev().
+
+Remove the ifname module parameter, the corresponding field from
+struct registry_priv, and the rtw_init_netdev_name() callpath.
+
+Suggested-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+Signed-off-by: Svyatoslav Nikolenko <nsvatoslav515@gmail.com>
+Link: https://patch.msgid.link/20261001141242.2763-1-nsvatoslav515@gmail.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+arm64: dts: qcom: shikra: Remove cdsp compute-cb@9
+
+Remove the context bank compute-cb@9 as it is a secure context bank
+used for secure use cases. Secure use case support is not currently
+implemented upstream, and allowing other use cases to be offloaded
+onto this context bank results in an SMMU fault.
+
+Fixes: 8b6f81f7801a ("arm64: dts: qcom: shikra: Add CDSP, LPAICP, MPSS remoteproc PAS nodes")
+
+Cc: stable@kernel.org
+Signed-off-by: Anandu Krishnan E <anandu.e@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260929-shikra-dts-cdsp-compute-cb-fix-v1-1-90e4abb873d6@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+KVM: arm64: vgic-v5: Correctly handle host ISTE __le32 conversion
+
+The vgic-v5 defines the host ISTE (h_iste) as a __le32, but uses
+get_user/put_user on a userspace buffer declared as u32 *. This leads to
+sparse having yet another fit.
+
+Instead, define h_iste as a u32, and perform the conversion at the point
+of doing the access on the architectural state.
+
+Reported-by: kernel test robot <lkp@intel.com>
+Closes: https://lore.kernel.org/oe-kbuild-all/202609191215.to1MBYak-lkp@intel.com/
+Signed-off-by: Marc Zyngier <maz@kernel.org>
+
+arm64: dts: freescale: Drop undocumented "hardware" root node properties
+
+The "hardware" property in the root node on some NXP i.MX8 boards is not
+documented. We already have both compatible and model property to
+describe the platform.
+
+Signed-off-by: Rob Herring (Arm) <robh@kernel.org>
+Reviewed-by: Daniel Baluta <daniel.baluta@nxp.com>
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+
+firmware: arm_scmi: Update ARM_SCMI_HAVE_TRANSPORT rationale
+
+Not enabling any transports no longer breaks the build.
+
+Fixes: c0397c85b53d0bc6 ("firmware: arm_scmi: Use WARN_ON() to check configured transports")
+Signed-off-by: Geert Uytterhoeven <geert+renesas@glider.be>
+Link: https://patch.msgid.link/48c4bed8036dcb55f554f513ce2ae61807c5677d.1790684637.git.geert+renesas@glider.be
+Signed-off-by: Sudeep Holla <sudeep.holla@kernel.org>
+
+block: amiflop: synchronize flush timer before track flush
+
+The amiflop track buffer is shared with the timer callback. timer_delete()
+does not wait for an in-flight callback, and that callback can rearm itself
+when it cannot acquire the floppy controller. A synchronous track flush can
+therefore race with the callback.
+
+Stop the timer before synchronous track writes and use timer_delete_sync()
+to wait for any callback already running. Keep callback rearming disabled
+until the write is complete. Apply this to the FDFMTTRK path as well.
+
+FDFLUSH, FDFMTTRK and close-time flushes run outside the blk-mq
+request callback. Freeze their queues so an in-flight request cannot
+change the shared track buffer while it is encoded and written. Restart
+the timer if a track remains dirty after a failed flush.
+
+Fixes: 1da177e4c3f4 ("Linux-2.6.12-rc2")
+Cc: stable@vger.kernel.org
+Assisted-by: LLM
+Signed-off-by: Runyu Xiao <runyu.xiao@seu.edu.cn>
+Link: https://patch.msgid.link/20260930065951.2932739-1-runyu.xiao@seu.edu.cn
+Signed-off-by: Jens Axboe <axboe@kernel.dk>
+
+block: drop the cached plug time when blk_add_rq_to_plug() flushes
+
+blk_time_get_ns() caches the current time in the task's plug. The idea
+is that the cache lives for one plug and is dropped when the plug is
+flushed. __blk_flush_plug() and finish_task_switch() do that.
+
+blk_add_rq_to_plug() also flushes, when the plug has too many requests
+or the last request is at least BLK_PLUG_FLUSH_SIZE. But it calls
+blk_mq_flush_plug_list() directly and never drops the cached time. So
+a task that keeps submitting without sleeping stamps every request
+after that with the time first cached in the plug. start_time_ns and
+io_start_time_ns are stale and the disk stats charge each request for
+the whole time since the plug began.
+
+Drop the cached time after the flush, same as __blk_flush_plug() does.
+
+Fixes: da4c8c3d0975 ("block: cache current nsec time in struct blk_plug")
+Cc: stable@vger.kernel.org
+Signed-off-by: Vasileios Almpanis <vasileios.almpanis@virtuozzo.com>
+Link: https://patch.msgid.link/20260930-blk-plug-ts-flush-v1-1-bf8ca7bc5cd6@virtuozzo.com
+Signed-off-by: Jens Axboe <axboe@kernel.dk>
+
+ublk: drop the device reference outside ublk_ctl_mutex in DEL_DEV
+
+ublk_ctrl_del_dev() drops its reference to the device while holding the
+global ublk_ctl_mutex. When this is the last reference, ublk_cdev_rel()
+frees the tag set, and blk_mq_free_tag_set() waits for the pending SRCU
+callbacks of the tag set with srcu_barrier(). Every DEL_DEV thus waits
+for an SRCU grace period with the mutex held, and deleting devices from
+several threads serializes on it.
+
+The release path doesn't need ublk_ctl_mutex. The device number is freed
+under ublk_idr_lock, and the last reference is already dropped without
+the mutex when the ublk server still has the char device open at
+DEL_DEV time, from ublk_ch_release_work_fn().
+
+Drop the reference after unlocking ublk_ctl_mutex.
+
+ublk null target, 4000 single-queue devices, STOP_DEV + DEL_DEV issued
+from N threads, 16 vCPU KVM guest:
+
+  threads     before      after
+        1     77.6 s     77.6 s
+        4     20.1 s     19.4 s
+        8     19.3 s      9.0 s
+       16     19.2 s      4.1 s
+
+Signed-off-by: Qiliang Yuan <odys.yuan@gmail.com>
+Reviewed-by: Ming Lei <tom.leiming@gmail.com>
+Link: https://patch.msgid.link/20261001-bug-ublk-del-dev-put-unlocked-v1-1-18e9bb9be727@gmail.com
+Signed-off-by: Jens Axboe <axboe@kernel.dk>
+
+ublk: don't use an I/O scheduler by default
+
+Requests of a ublk device are handed to the ublk server through
+io_uring, and the server does its own queueing and ordering, so an I/O
+scheduler in front of the device only adds overhead. A single-queue
+ublk device still gets mq-deadline by default, which costs throughput
+on every I/O and an elevator setup on every START_DEV.
+
+Set BLK_MQ_F_NO_SCHED_BY_DEFAULT so that add_disk() selects "none", as
+loop does since commit 2112f5c1330a ("loop: Select I/O scheduler 'none'
+from inside add_disk()"). Doing it in the kernel also avoids switching
+the scheduler from user space after the device has been added, which
+waits for RCU grace periods. A scheduler can still be selected through
+sysfs. Zoned ublk devices don't need mq-deadline either, zone write
+plugging serializes writes per zone in the block layer since
+commit fde02699c242 ("block: mq-deadline: Remove support for zone write
+locking").
+
+ublk null target, single-queue devices with depth 16, fio io_uring 4k
+randread at iodepth=16, 16 vCPU KVM guest:
+
+                                 mq-deadline       none
+  1 device                          111K IOPS   342K IOPS
+  4 devices                         286K IOPS  1070K IOPS
+  START_DEV p50 (1000 devices)        8.53ms      0.36ms
+
+Signed-off-by: Qiliang Yuan <odys.yuan@gmail.com>
+Reviewed-by: Ming Lei <tom.leiming@gmail.com>
+Link: https://patch.msgid.link/20261001-bug-ublk-no-sched-by-default-v1-1-0bc91b6f075e@gmail.com
+Signed-off-by: Jens Axboe <axboe@kernel.dk>
+
+fuse: make fuse_backing_get() static
+
+Since it's not used outside of backing.c.
+
+Also remove the fuse_backing_lookup() stub from fuse_i.h, since it's called
+only from passthrough.c.
+
+Reviewed-by: Amir Goldstein <amir73il@gmail.com>
+Signed-off-by: Miklos Szeredi <mszeredi@redhat.com>
+
+fuse: don't assume ff->passthrough is set for FOPEN_PASSTHROUGH
+
+Following patch will introduce extent map passthrough mode, where
+ff->passthrough is not set.
+
+Check if in passthrough mode via FOPEN_PASSTHROUGH instead.
+
+No functional change.
+
+Reviewed-by: Amir Goldstein <amir73il@gmail.com>
+Signed-off-by: Miklos Szeredi <mszeredi@redhat.com>
+
+fuse: use "vdax" naming for virtiofs DAX
+
+We are introducing DAX functionality largely unrelated to the virtiofs
+code.  Rename dax -> vdax for the virtiofs case for clarity.
+
+Also rename CONFIG_FUSE_DAX -> CONFIG_FUSE_VDAX.
+
+Reviewed-by: Amir Goldstein <amir73il@gmail.com>
+Signed-off-by: Miklos Szeredi <mszeredi@redhat.com>
+
+tools/power turbostat: Read complete CPU lists
+
+CPU_SUBSET_MAXCPUS accepts CPU IDs through 8191, but the sysfs and
+cgroup CPU-list readers stop at 1024 bytes. A fragmented cpuset or
+hybrid PMU CPU list can exceed that size and be truncated.
+initialize_cpu_set_from_sysfs() can also pass a full, non-NUL-terminated
+buffer to parse_cpu_str(), causing an out-of-bounds read.
+
+Additionally, initialize_cpu_set_from_sysfs() returns with the file
+still open on success. It is now called once per CPU for
+thread_siblings_list, so large systems can leak thousands of descriptors
+during topology discovery.
+
+Use getline() so both readers receive a complete, NUL-terminated line.
+Close and free the sysfs CPU-list resources on every path, and report
+malformed input from the correct buffer.
+
+Fixes: eb187540d13a ("tools/power turbostat: Increase CPU_SUBSET_MAXCPUS to 8192")
+Fixes: 58839fdbd441 ("tools/power turbostat: Process HT siblings in CPU order")
+Cc: stable@vger.kernel.org
+Signed-off-by: Ali Ahmet Memis <ali@iusegentoo.com>
+Signed-off-by: Len Brown <len.brown@intel.com>
+
+spi: use dmaengine_get_dma_device() instead of chan->device->dev
+
+Replace direct dma_chan::device::dev access with the proper
+dmaengine_get_dma_device() for consumer API
+
+chan->device->dev is not always the device used for DMA mapping. Some DMA
+engines support per-channel IOMMU mappings, so different channels may use
+different DMA devices. dmaengine_get_dma_device() returns the correct
+device for each channel.
+
+This also prepares for making the DMA engine provider data structures
+private. DMA consumers should not access DMA engine internals directly.
+
+Assisted-by: LLM
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+Link: https://patch.msgid.link/20260930140257.490019-2-Frank.Li@oss.nxp.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+spi: use dmaengine public API instead of raw ops
+
+Replace direct calls to the internal DMA device ops
+device->device_issue_pending() with the proper public DMA engine wrappers:
+dma_async_issue_pending().
+
+Drivers must not call device ops directly; the wrappers provide locking,
+debug checks, and a stable interface that hides internal implementation
+details of the DMA controller driver.
+
+Signed-off-by: Frank Li <Frank.Li@nxp.com>
+Link: https://patch.msgid.link/20260930140257.490019-1-Frank.Li@oss.nxp.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+coresight: trbe: Hide enable_sink sysfs file
+
+TRBE doesn't support sysfs mode, but the enable_sink file can still be
+successfully written to enable the device, and only attempting to enable
+the source would later fail.
+
+Avoid misleading users by adding a flag that devices can use to hide
+either the enable_sink or enable_source files, and set it for TRBE.
+
+Don't set it for ETE as it's possible that ETE could appear on the
+legacy bus and work with sysfs, and writing to enable_source already
+reports EINVAL if the device doesn't support sysfs mode.
+
+Signed-off-by: James Clark <james.clark@linaro.org>
+Reviewed-by: Leo Yan <leo.yan@arm.com>
+Signed-off-by: Suzuki K Poulose <suzuki.poulose@arm.com>
+Link: https://lore.kernel.org/r/20260807-james-cs-hide-trbe-enable-v2-1-0b2af223feed@linaro.org
+
+ARM: tegra: Add device-tree for Motorola Atrix 4G and Droid X2
+
+Add a device-tree for the Motorola Atrix 4G and Droid X2, which both are
+NVIDIA Tegra20-based smartphones, originally running Android.
+
+Tested-by: Ion Agorria <ion@agorria.com> # Droid X2
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+rust: block: implement `Send` and `Sync` for `TagSet`
+
+`TagSet` never implemented `Send` or `Sync`. This did not matter until
+commit "rust: block: fix `Send` bound for `GenDisk`" made `GenDisk: Send`
+depend on `Arc<TagSet<T>>: Send`, which in turn requires `TagSet<T>: Send +
+Sync`. With that bound unsatisfiable, `GenDisk` is never `Send`, and the
+rnull driver fails to build once configfs requires `GroupOperations::Child:
+Send`.
+
+`TagSet` owns no data typed by `T`. It only wraps the C `struct
+blk_mq_tag_set`, which can be dropped from any thread by calling
+`blk_mq_free_tag_set`. Thus, implement `Send` and `Sync` for `TagSet`
+unconditionally.
+
+Reported-by: Thorsten Leemhuis <linux@leemhuis.info>
+Closes: https://lore.kernel.org/r/d1381ed8-eab8-4fd7-8b15-1e94876d7099@leemhuis.info
+Suggested-by: Gary Guo <gary@garyguo.net>
+Signed-off-by: Andreas Hindborg <a.hindborg@kernel.org>
+Tested-by: Thorsten Leemhuis <linux@leemhuis.info>
+Reviewed-by: Alice Ryhl <aliceryhl@google.com>
+Link: https://patch.msgid.link/20260930-tag-set-send-sync-v1-1-51acdb36f4bb@kernel.org
+Signed-off-by: Jens Axboe <axboe@kernel.dk>
+
+ARM: tegra: tf701t: Add chosen node
+
+Add chosen node since some bootloaders may require it and add stdout link
+to UART-D to simplify getting kernel log via console.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: tf701t: Configure UART-B line used for GPS
+
+Set UART-B line to use hsuart since it has GPS device linked to it.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Reviewed-by: Mikko Perttunen <mperttunen@nvidia.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: tf701t: Complete power sensor node
+
+Add missing vs-supply and io-channel-cells.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Reviewed-by: Mikko Perttunen <mperttunen@nvidia.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: tf701t: Fix BCM43341 WiFi/BT chip configuration
+
+The BCM4334 chip's Bluetooth part does not support reset-gpio. This was
+confirmed by testing on the TF701T, so drop reset-gpio from the Bluetooth
+node to comply with the existing schema. Additionally, the BCM4334
+supports an LPO clock, which is required for proper and stable operation
+of WiFi and Bluetooth, so add it to both nodes. Lastly, the BCM4334 chip's
+WiFi part has a dedicated compatible in the schema, so set
+'brcm,bcm43340-fmac' as the primary compatible while 'brcm,bcm4329-fmac'
+remains as a fallback.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: tf701t: Tune MMC devices
+
+Add SDR104 mode to WiFi SDIO and uSD device nodes, remove mmc-ddr-1_8v
+which is eMMC specific and improve their power sequences. The uSD card
+refuses to work reliably with fixed regulator and 1.8V IO supply. Adjust
+configuration to mimic setup proposed by the vendor in the downstream
+kernel. Add HS200 mode support to the eMMC sdmmc device node.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Reviewed-by: Mikko Perttunen <mperttunen@nvidia.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: tf701t: Add thermal zones for nct1008 sensor
+
+ASUS TF701T has an additional thermal sensor for more accurate readings.
+Add thermal zones for this sensor.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Reviewed-by: Mikko Perttunen <mperttunen@nvidia.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: tf701t: Remove pin_ prefix from PMIC pinmux
+
+Schema discourages using "_" in node names. Since pin names in palmas
+pinmux is not an ABI, remove all "pin_" prefixes from names.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Reviewed-by: Mikko Perttunen <mperttunen@nvidia.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: tf701t: Add MC and EMC timing nodes
+
+Configure Memory Controllers of ASUS TF701T.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Reviewed-by: Mikko Perttunen <mperttunen@nvidia.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: tf701t: Add core-supply to PMC node
+
+Add required core supply to Tegra PMC node.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Reviewed-by: Mikko Perttunen <mperttunen@nvidia.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: tf701t: Configure CPU DFLL clock node
+
+Enable DFLL for ASUS TF701T since it is now supported by Tegra114.
+
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Reviewed-by: Mikko Perttunen <mperttunen@nvidia.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+ARM: tegra: Clean up AHUB on Tegra124
+
+Use #address-cells = <1> and #size-cells = <1> because we don't need
+64-bit register addressing for this hardware. While at it, also adjust
+the ranges property to encompass the entire AHUB range as per the TRM.
+
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+dt-bindings: arm: tegra: Add Motorola Artix 4G and Droid X2
+
+Add a compatible for Motorola Artix 4G and Droid X2.
+
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Signed-off-by: Svyatoslav Ryhel <clamor95@gmail.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+
+pps: generators: wake up PPS_GEN_FETCHEVENT readers on unregister
+
+A reader sleeping in PPS_GEN_FETCHEVENT waits for the next event, but
+no event comes after pps_gen_unregister_source(), so the reader sleeps
+until it gets a signal. A PPS_GEN_FETCHEVENT issued after the
+unregister sleeps the same way.
+
+Wake up the readers on unregister, and make PPS_GEN_FETCHEVENT fail
+with -ENODEV once the generator is gone, like the other ioctls. The
+wait checks info without info_lock, so clear it with WRITE_ONCE().
+
+Fixes: 86b525bed275 ("drivers pps: add PPS generators support")
+Suggested-by: Rodolfo Giometti <giometti@enneenne.com>
+Assisted-by: LLM
+Signed-off-by: Danish Khateeb <danishkhateeb03@gmail.com>
+Acked-by: Rodolfo Giometti <giometti@enneenne.com>
+Link: https://patch.msgid.link/20260929124937.51114-5-danishkhateeb03@gmail.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+pps: generators: stop the generator on unregister
+
+Both generator drivers stop their timer and then call
+pps_gen_unregister_source(): pps_gen_tio_remove() cancels its hrtimer
+and disables the TIO, and pps_gen_dummy_exit() deletes its timer. But
+/dev/pps-genN and the sysfs "enable" attribute are still there until
+the unregister, and a PPS_GEN_SETENABLE or a write to "enable" in
+between starts the timer again. Nothing stops it after that: TIO's
+hrtimer keeps running in the devm memory freed by the unbind, and the
+dummy's timer is left in the unloaded module.
+
+The drivers can't avoid this by unregistering first, as TIO's timer
+callback uses pps_gen, which the unregister may free.
+
+Stop the generator in pps_gen_unregister_cdev() instead, under
+info_lock after the device and its sysfs files are gone, when nothing
+can enable it again. pps_gen_unregister_source() then also does what
+its kernel-doc says: "it disables the generator so no pulses are
+generated anymore".
+
+Fixes: 86b525bed275 ("drivers pps: add PPS generators support")
+Cc: stable@vger.kernel.org
+Suggested-by: Rodolfo Giometti <giometti@enneenne.com>
+Assisted-by: LLM
+Signed-off-by: Danish Khateeb <danishkhateeb03@gmail.com>
+Acked-by: Rodolfo Giometti <giometti@enneenne.com>
+Link: https://patch.msgid.link/20260929124937.51114-4-danishkhateeb03@gmail.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+pps: generators: don't use the driver's info after unregister
+
+A file that was opened before pps_gen_unregister_source() keeps
+pps_gen, and with it the pointer to the driver's pps_gen_source_info.
+PPS_GEN_SETENABLE and PPS_GEN_USESYSTEMCLOCK keep using that pointer
+after the driver has gone:
+
+ - pps_gen_tio allocates its info with devm_kzalloc(), so after an
+   unbind both ioctls read freed memory, and SETENABLE calls the
+   driver's enable() with its freed private data.
+
+ - pps_gen-dummy does not set info->owner, so it can be unloaded while
+   the file is open, and the ioctls then read the unloaded module's
+   data and call its code.
+
+TIO can't probe in a VM, as it needs ART. A test driver that registers
+its info in devm memory like TIO does, unbound while /dev/pps-gen0 is
+open, gives:
+
+  BUG: KASAN: slab-use-after-free in pps_gen_cdev_ioctl+0x4c1/0x580
+  Read of size 1 at addr ffff88800e647f38 by task ppsgen64/145
+  ...
+  Freed by task 146:
+   kfree+0x25a/0x6d0
+   release_nodes+0xd1/0x140
+   devres_release_all+0x10e/0x1a0
+   device_unbind_cleanup+0x71/0x250
+   device_release_driver_internal+0x41b/0x570
+   unbind_store+0xd9/0x100
+
+and unloading pps_gen-dummy while its file is open oopses:
+
+  BUG: unable to handle page fault for address: ffffffffa0203040
+  Oops: Oops: 0000 [#1] SMP KASAN NOPTI
+  RIP: 0010:pps_gen_cdev_ioctl+0x372/0x580
+
+Protect info in the ioctl handler with a mutex, and clear it under the
+mutex on unregister, so that unregister waits for the ioctls using it
+and later ones fail with -ENODEV. PPS_KC_BIND does the same for a
+removed PPS device since commit 3649f9a6b897 ("pps: don't allow
+PPS_KC_BIND on removed devices"). The sysfs attributes need nothing
+new: they are removed, and their callbacks drained, before info is
+cleared.
+
+Fixes: 86b525bed275 ("drivers pps: add PPS generators support")
+Cc: stable@vger.kernel.org
+Assisted-by: LLM
+Signed-off-by: Danish Khateeb <danishkhateeb03@gmail.com>
+Acked-by: Rodolfo Giometti <giometti@enneenne.com>
+Link: https://patch.msgid.link/20260929124937.51114-3-danishkhateeb03@gmail.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+pps: generators: fix use-after-free when closing a removed device
+
+The cdev of a PPS generator is embedded in struct pps_gen_device, but
+nothing ties the lifetime of that structure to the cdev: pps_gen is
+freed by the release function of its device, and an open file holds a
+device reference only until pps_gen_cdev_release() drops it.
+
+When the generator is unregistered while /dev/pps-genN is open, that
+put_device() drops the last reference and frees pps_gen, and __fput()
+then calls cdev_put() on the freed cdev:
+
+  BUG: KASAN: slab-use-after-free in cdev_put+0x53/0x60
+  Read of size 8 at addr ffff88801383e138 by task ppsgen64/149
+  Call Trace:
+   cdev_put+0x53/0x60
+   __fput+0x745/0xad0
+   fput_close_sync+0xd9/0x1b0
+   __x64_sys_close+0x86/0xf0
+  ...
+  Freed by task 149:
+   kfree+0x25a/0x6d0
+   device_release+0xca/0x3c0
+   kobject_put+0x169/0x320
+   pps_gen_cdev_release+0x51/0x80
+   __fput+0x36a/0xad0
+
+pps.c had the same bug, fixed in commit c79a39dc8d06 ("pps: Fix a
+use-after-free").
+
+Fix it the usual way: embed the struct device in pps_gen_device and
+register both with cdev_device_add(). This makes the device the parent
+of the cdev, so the cdev holds a device reference until the last file
+is closed.
+
+Fixes: 86b525bed275 ("drivers pps: add PPS generators support")
+Cc: stable@vger.kernel.org
+Assisted-by: LLM
+Signed-off-by: Danish Khateeb <danishkhateeb03@gmail.com>
+Acked-by: Rodolfo Giometti <giometti@enneenne.com>
+Link: https://patch.msgid.link/20260929124937.51114-2-danishkhateeb03@gmail.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+greybus: fix typo "registerd" in comment
+
+Correct "registerd" to "registered", reported by scripts/checkpatch.pl
+using the misspelling list in scripts/spelling.txt.  Only touches comments,
+no code changes.
+
+Assisted-by: Cursor:claude-opus-5
+Signed-off-by: Hemanth Selam <hemanth.selam@gmail.com>
+Link: https://patch.msgid.link/20260904114155.25434-1-hemanth.selam@gmail.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+drm/vc4: Use kvmalloc_objs() for the BO cache size list
+
+The BO cache size list has one entry per BO page count, so its size
+scales with the largest BO ever freed. A 64 MiB BO already needs at
+least an order-6 allocation, which fails under fragmentation and
+triggers a warn_alloc() splat on BO close:
+
+  page allocation failure: order:7, mode:0x40cc0(GFP_KERNEL|__GFP_COMP)
+  Call trace:
+   ...
+   warn_alloc+0x118/0x190
+   __alloc_pages_slowpath+0x4a8/0x520
+   ...
+   __kmalloc_noprof+0x3ac/0x5d8
+   vc4_free_object+0x128/0x370 [vc4]
+   drm_gem_object_handle_put_unlocked+0xb8/0x158 [drm]
+   drm_gem_object_release_handle+0x74/0xe8 [drm]
+   drm_gem_handle_delete+0x6c/0xa8 [drm]
+   drm_gem_close_ioctl+0x34/0x50 [drm]
+
+The list doesn't need physically contiguous memory. Use kvmalloc_objs()
+so large lists can fall back to vmalloc(), avoiding the allocation
+failure.
+
+Fixes: c826a6e10644 ("drm/vc4: Add a BO cache.")
+Reviewed-by: Thadeu Lima de Souza Cascardo <cascardo@igalia.com>
+Link: https://patch.msgid.link/20260930190721.1897264-2-mcanal@igalia.com
+Signed-off-by: Maíra Canal <mcanal@igalia.com>
+
+drm/vc4: Free the BO cache size list on teardown
+
+vc4_bo_cache_destroy() purges the cached BOs but never frees the size
+list, leaking it on every unbind.
+
+Fixes: c826a6e10644 ("drm/vc4: Add a BO cache.")
+Assisted-by: LLM
+Reviewed-by: Thadeu Lima de Souza Cascardo <cascardo@igalia.com>
+Link: https://patch.msgid.link/20260930190721.1897264-1-mcanal@igalia.com
+Signed-off-by: Maíra Canal <mcanal@igalia.com>
+
+media: i2c: vd55g1: Add ACPI support
+
+Add an ACPI match table with the TBE20A1 HID that Lenovo uses for the
+VD55G1, with the same match data as the st,vd55g1 compatible.
+
+Signed-off-by: Ruslan Koreev <koreev.r@gmail.com>
+Acked-by: Benjamin Mugnier <benjamin.mugnier@foss.st.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: i2c: vd55g1: Return the endpoint parser's error code
+
+Pass the endpoint to v4l2_fwnode_endpoint_alloc_parse() without checking
+it first and return the parser's error code instead of -EINVAL. The
+parser returns -EPROBE_DEFER for a missing endpoint, which is what a
+sensor on an ACPI system needs: there the endpoint is a software node
+that the IPU bridge attaches when the IPU driver probes, possibly after
+this driver. On OF systems a missing endpoint now defers the probe as
+well instead of failing it, as in other sensor drivers that leave this
+check to the parser.
+
+Signed-off-by: Ruslan Koreev <koreev.r@gmail.com>
+Reviewed-by: Benjamin Mugnier <benjamin.mugnier@foss.st.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: ipu-bridge: Add the ST VD55G1 (TBE20A1)
+
+Add the ACPI HID Lenovo uses for the ST VD55G1 IR camera of the ThinkPad
+X1 Carbon Gen 14. The firmware describes one CSI-2 data lane and, as
+usual, no link frequency, so the value has to come from this table; the
+vd55g1 driver requires exactly one.
+
+Use 402 MHz (804 Mbps). The sensor derives its MIPI rate and clock tree
+from this value and the IPU7 CSI-2 receiver reads the same value back
+through V4L2_CID_LINK_FREQ, so both ends agree by construction. At
+804 Mbps a full-width 10-bit line takes about 11 us on the link, which
+allows well over 100 fps at full resolution; lower rates lengthen every
+line proportionally. The rate is in the lower half of the 250 to
+1200 Mbps range the sensor supports and is the one validated on the
+hardware, where 804x704 streams at 58 fps.
+
+Signed-off-by: Ruslan Koreev <koreev.r@gmail.com>
+Acked-by: Benjamin Mugnier <benjamin.mugnier@foss.st.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+platform/x86: int3472: Map the VD55G1 power enable GPIO to "vana"
+
+The ST VD55G1 IR camera of the Lenovo ThinkPad X1 Carbon Gen 14 (ACPI
+HID TBE20A1) gets its analog supply from the power enable GPIO of an
+INT3472 discrete device. Map that GPIO to "vana", the supply name the
+vd55g1 driver uses, as is already done for the imx471 on the same
+laptop.
+
+Signed-off-by: Ruslan Koreev <koreev.r@gmail.com>
+Acked-by: Benjamin Mugnier <benjamin.mugnier@foss.st.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+ASoC: rt712: avoid duplicate reset in io_init
+
+The codec should be reset only once during io_init, regardless of
+whether the system performs a warm or cold reboot.
+
+Fixes: 4c9854ad3cdc ("ASoC: rt712-sdca: reset codec at io_init to fix silent headphone")
+Signed-off-by: Shuming Fan <shumingf@realtek.com>
+Link: https://patch.msgid.link/20261001090219.797880-1-shumingf@realtek.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+debugfs: make debugfs_create_str() read-only
+
+debugfs_create_str() supports replacing the backing string from userspace.
+Concurrent writers can race and free the same old string twice.
+
+All writable in-tree users have been converted to local file operations.
+Remove the generic write support from debugfs_create_str(), and refuse to
+create a file when the caller passes write permission bits.
+
+This makes unsupported writable use visible instead of silently creating a
+file with different permissions.
+
+Fixes: 86b5488121db ("debugfs: Add write support to debugfs_create_str()")
+Signed-off-by: Yichong Chen <chenyichong@uniontech.com>
+Link: https://patch.msgid.link/20260807100053.1089834-4-chenyichong@uniontech.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+soundwire: debugfs: replace writable string helper
+
+debugfs_create_str() is being made read-only because its generic write
+path is hard to make safe without adding more locking to the helper.
+
+Convert the SoundWire firmware_file entry to a local write-only file
+operation before removing writable string support from
+debugfs_create_str().
+
+Copy the firmware name before request_firmware() so later debugfs writes
+cannot replace the string while it is being used.
+
+Signed-off-by: Yichong Chen <chenyichong@uniontech.com>
+Link: https://patch.msgid.link/20260807100053.1089834-3-chenyichong@uniontech.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+interconnect: debugfs: replace writable string helper
+
+debugfs_create_str() is being made read-only because its generic write
+path is hard to make safe without adding more locking to the helper.
+
+Convert the interconnect debugfs client src_node and dst_node entries to
+local file operations before removing writable string support from
+debugfs_create_str().  Protect the string replacement and path lookup with
+the existing debugfs_lock.
+
+The old code duplicated the strings under rcu_read_lock(), so it had to use
+GFP_ATOMIC.  The local file operations protect src_node and dst_node with
+debugfs_lock instead, so the allocation can use GFP_KERNEL.
+
+Signed-off-by: Yichong Chen <chenyichong@uniontech.com>
+Link: https://patch.msgid.link/20260807100053.1089834-2-chenyichong@uniontech.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+drm/xe/mmio: Fix xe_mmio_wait32() to honor delay/sleep maximums
+
+Check for overflow in udelay use in __xe_mmio_wait32 and
+avoid growing delays becoming intollerably large by capping the
+in-loop wait time.
+
+v7: - Change assisted-by to "LLM" (Rodrigo).
+    - Move the max-wait macro to outside the function (Rodrigo).
+v6: - Fix commit message to remove items dropped in v5. Fix the
+      use of MAX_UDELAY_MS for microsecond unit. (Shasiko review).
+v5: - Simplify: don't introduce additional redesign and
+      use min_t with a backoff to cap wait. (Rodrigo).
+v4: - Simplify using poll_timeout_us and poll_timeout_us_atomic and
+      update all callers to never use a param for atomic (Jani)
+v3: - Use div64_s64 kernel API for 32-bit vs 64-bit division.
+v2: - Fixed checkpatch failure.
+    - Added helper for 64-bit DIV_ROUND_UP on 32-bit CPU (Shasiko
+      review). Fixed bug max range in usleep_range(Shasiko review)
+
+Fixes: 5c09bd6ccd41 ("drm/xe/mmio: Move xe_mmio_wait32() to xe_mmio.c")
+Signed-off-by: Alan Previn <alan.previn.teres.alexis@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Assisted-by: LLM
+Link: https://patch.msgid.link/20260929192037.2233429-2-alan.previn.teres.alexis@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe: Bump prefetch BO LRU for already-valid ranges
+
+A valid prefetch range skips migration and binding, so nothing refreshes
+its backing BOs on the LRU. Add xe_svm_range_prefetch_lru_bump(), which
+re-faults with no_dma_map and bumps each backing BO, and call it on the
+valid path.
+
+v2
+- Make function failsafe (Matt/Sashiko AI comment)
+- Add stub for function
+
+Suggested-by: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261001033602.3166274-10-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe: Bump prefetch BO LRU via GPUSVM devmem callback
+
+Add xe_svm_devmem_lru_bump() and set it as drm_gpusvm_ctx.devmem_fn in
+the prefetch worker so each backing BO is moved to the LRU tail during
+get_pages.
+
+v2:
+- Guard xe_svm_devmem_lru_bump() against foreign device-memory
+  allocations before casting to xe_bo: return early when
+  devmem_allocation->ops != &dpagemap_devmem_ops. A shared
+  device_private_page_owner can hand us another driver's allocation.
+  (Matthew Brost / Sashiko AI review)
+- Add stub for function (CI)
+
+v3:
+- Guard xe_svm_devmem_lru_bump() body with CONFIG_DRM_XE_PAGEMAP; it
+  references dpagemap_devmem_ops and to_xe_bo(), which only exist when
+  PAGEMAP is enabled. Fixes the build with GPUSVM=y, PAGEMAP=n.
+  (Sashiko AI review)
+
+v4:
+- Fix xe_svm_devmem_lru_bump() kernel-doc to explain the locking (Matt)
+
+Suggested-by: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261001033602.3166274-9-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/gpusvm: Add devmem callback to get_pages
+
+Add an optional drm_gpusvm_ctx.devmem_fn, invoked for each device-memory
+allocation backing the range's faulted pages. It runs under the notifier
+lock and independently of the DMA map, so it also fires with no_dma_map.
+Adjacent pages of one allocation are coalesced, so the callback must be
+idempotent.
+
+v2
+Reset last to NULL for non-devmem pages(Sashiko/Matt)
+
+v3
+Run drm_gpusvm_pages_valid_unlocked() on the map_dma path even when
+devmem_fn is set, so an invalidated range's stale inline mapping is
+reset.
+
+Suggested-by: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261001033602.3166274-8-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/pagemap: Add helper to access backing devmem allocation
+
+drm_pagemap_zdd is private, so add drm_pagemap_page_to_devmem() to let
+callers get the drm_pagemap_devmem backing a device-private/coherent
+page. Add a NULL stub for !CONFIG_ZONE_DEVICE.
+
+Cc: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261001033602.3166274-7-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/guc: Rewind the LRC ring head when replaying a ULLS job
+
+On GT reset replay, guc_exec_queue_start() rewinds the software ring
+tail to the first unsignalled job's head and sets the LRC tail to the
+LRC head. This assumes the saved head has not passed an unstarted job,
+which holds for ordinary submission as the CS cannot run past a job it
+has not executed.
+
+A ULLS job's slot is covered by a tail its predecessor published from
+within the ring, so the CS can consume the slot and idle without the
+job having run, leaving the saved head past it. On replay the job is
+re-emitted behind the head, the context restarts with head == tail and
+the job never starts.
+
+Rewind the LRC head to the job's head as well when the first pending
+job is a ULLS job, so the re-emitted job is ahead of it. Non-ULLS
+replay is unchanged.
+
+Fixes: 40c756bdbbee ("drm/xe: Add ULLS migration job support to GuC submission")
+Cc: Matthew Brost <matthew.brost@intel.com>
+Assisted-by: LLM
+Signed-off-by: Varun Gupta <varun.gupta@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20260930094031.3365707-8-varun.gupta@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/guc: Publish the ring tail when replaying a chained ULLS job
+
+A chained ULLS job skips the ring tail write in submit_exec_queue()
+since its predecessor's postamble has already published it from within
+the ring. After a GT reset the context is re-registered with scheduling
+disabled and that postamble is gone, so nothing publishes the replayed
+job's tail: the context is enabled with head == tail and the job never
+starts. On the kernel migration queue the second timeout wedges the
+device.
+
+Publish the tail for a chained job when the queue is not enabled. This
+is the state in which submit_exec_queue() already sends the scheduling
+enable H2G instead of relying on a resident context, and the tail write
+precedes that H2G. guc_exec_queue_stop() clears ENABLED on reset and
+register_exec_queue() does not set it, so the first replayed ULLS job
+always takes this path; its re-emitted postamble then publishes the
+next tail as usual. With the queue enabled nothing changes.
+
+job->restore_replay does not identify this case, it is only set on the
+SR-IOV VF pause/unpause path.
+
+Fixes: 40c756bdbbee ("drm/xe: Add ULLS migration job support to GuC submission")
+Cc: Matthew Brost <matthew.brost@intel.com>
+Assisted-by: LLM
+Signed-off-by: Varun Gupta <varun.gupta@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20260930094031.3365707-7-varun.gupta@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe: Park on the ULLS semaphore before publishing the next job's tail
+
+The ULLS postamble publishes the next job's ring tail and only then
+parks on that job's semaphore. The CS fetches ring contents up to the
+tail while parked, so it can fetch the next job's slot while it still
+holds padding NOOPs. When the CPU later writes the job and signals the
+semaphore, the CS executes the stale fetch, drains to the tail and
+idles. The job never runs and its fence never signals.
+
+This is hit whenever the CS parks before the next chained job is
+written, e.g. when there is a pause between entering ULLS and the next
+migration job. A lost ULLS_EXIT is silent as the next job's seqno write
+covers its fence, but a lost ULLS_ACTIVE hangs the migration queue and
+the subsequent kernel job timeout wedges the device.
+
+Park first and publish the tail after the wait. The CS never fetches
+beyond RING_TAIL, so the next slot cannot be fetched until the job is
+in place. This puts the non-posted tail write on the wake-up path,
+which the original order was chosen to avoid, but that order is not
+safe.
+
+Fixes: 6ec0b87160be ("drm/xe: Add ULLS migration job support to ring ops")
+Cc: Matthew Brost <matthew.brost@intel.com>
+Assisted-by: LLM
+Signed-off-by: Varun Gupta <varun.gupta@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20260930094031.3365707-6-varun.gupta@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe: Add focused VM teardown and page fault tracing
+
+Trace the start of VM teardown and ASID removal so late page faults can be
+correlated with the VM lifecycle. Emit one failure event for all page fault
+errors. Include the existing page fault reason alongside the errno.
+
+Keep the trace set focused by avoiding separate events for userptr pin
+attempts, individual close phases, ASID lookup rejection, and faults during
+shutdown.
+
+v2: Fix checkpatch warnings.
+v3: Pass xe to the page fault tracepoint and print VM mode as
+    dma-fence/preempt-fence/fault (Matt)
+
+Assisted-by: GitHub Copilot using Claude Sonnet 5
+Signed-off-by: Daniel Charles <daniel.charles@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20260930164645.1243801-1-daniel.charles@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/vm: Do not dma_fence_put zero fences in err_out path
+
+It is not necessary to iterate over and dma_fence_put current_fence
+fences in the err_out path of ops_execute because current_fences cannot
+be non-zero when jumping to that section of code.
+
+Caught by static analysis.
+
+Signed-off-by: Jonathan Cavitt <jonathan.cavitt@intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Cc: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Cc: Shuicheng Lin <shuicheng.lin@intel.com>
+Cc: Maarten Lankhorst <dev@lankhorst.se>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20260929205606.1076177-1-jonathan.cavitt@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe: Implement print vfunc for page fault info logging
+
+Add a print vfunc to xe_pagefault_ops so different producer backends can
+log specific relevant debug info while keeping the consumer layer free
+of potential backend-specific formatting logic.
+
+Consumer-specific error prints are handled by passing as input into
+the vfunc.
+
+v2:
+ - Decode producer specific fields for print message. (Matthew)
+ - Combine consumer and producer prints to one print call. (Sashiko)
+
+v3:
+ - Change assert to WARN_ON_ONCE. (Matthew)
+
+Suggested-by: Stuart Summers <stuart.summers@intel.com>
+Signed-off-by: Brian Nguyen <brian3.nguyen@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20260928222241.3815153-2-brian3.nguyen@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/guc: Let xe_guc_ct_send_locked() callers reserve G2H credit
+
+Commit d4a7e1611716 ("drm/xe: batch CT pagefault acks with periodic
+flush") added a defer_flush argument to xe_guc_ct_send_locked(). At the
+same time it dropped the g2h_len and num_g2h arguments, which had no
+in-tree users, and hardcoded a zero G2H reservation.
+
+That leaves no way to send an H2G that expects a G2H reply while
+already holding ct->lock. The G2H receive path (parse_g2h_event() and
+g2h_fast_path()) releases credit unconditionally for replies such as
+DEREGISTER_CONTEXT_DONE, SCHED_CONTEXT_MODE_DONE and
+TLB_INVALIDATION_DONE. If the credit was never reserved,
+__g2h_release_space() reports an "Invalid G2H release" and marks the CT
+dead with CT_DEAD_G2H_RELEASE.
+
+Replacing two u32 arguments with a bool also means a caller written
+against the old signature can silently change meaning when the two
+reservation arguments get merged into one: the call still compiles,
+still sends the H2G, and loses only the reservation.
+
+Add g2h_len and num_g2h back, ahead of defer_flush, so that the
+function matches xe_guc_ct_send() and forwards both values to
+guc_ct_send_locked(). The kernel-doc now says when a reservation is
+required and that a non-zero reservation must not be made from a G2H
+handler, because waiting for credit can dequeue G2H inline.
+
+The only existing caller, the pagefault ack path, does not expect a
+reply. It passes 0, 0 and behaves exactly as before.
+
+Cc: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Sujaritha Sundaresan <sujaritha.sundaresan@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20260929050342.221789-1-sujaritha.sundaresan@intel.com
+Signed-off-by: Matt Roper <matthew.d.roper@intel.com>
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/xe3p: Force non-compressible memory reads to 256B overfetches
+
+Add a tuning entry to set bit 14 (NONCOMPMEMRD256BOVRFETCHEN) of
+L3SQCREG2 for Xe3p and later platforms.
+
+BSpec: 72161, 59927
+Signed-off-by: Daniel Charles <daniel.charles@intel.com>
+Reviewed-by: Matt Roper <matthew.d.roper@intel.com>
+Link: https://patch.msgid.link/20260929200839.843116-1-daniel.charles@intel.com
+Signed-off-by: Matt Roper <matthew.d.roper@intel.com>
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/nvl-s: Enable PXP for NVL-S
+
+Now that the GSC FW is defined, we can enable PXP for NVL-S. The feature
+will only be turned on if the binary is found on disk.
+
+Signed-off-by: Alan Previn <alan.previn.teres.alexis@intel.com>
+Reviewed-by: Julia Filipchuk <julia.filipchuk@intel.com>
+Link: https://patch.msgid.link/20260923183600.1186943-6-alan.previn.teres.alexis@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/gsc: Define GSC for NVL-S
+
+NVL-S is identified by GSC major version 108.
+The compatibility version is 0.0.
+
+Signed-off-by: Alan Previn <alan.previn.teres.alexis@intel.com>
+Reviewed-by: Julia Filipchuk <julia.filipchuk@intel.com>
+Link: https://patch.msgid.link/20260923183600.1186943-5-alan.previn.teres.alexis@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/cri: Expose device UID through sysfs
+
+Expose a read-only sysfs attribute, device_uid, that reports the
+GPU SoC's unique identifier.
+
+Bspec: 53048, 53049
+Assisted-by: Claude:claude-opus-4.8
+Signed-off-by: Badal Nilawar <badal.nilawar@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20260929171823.3811737-2-badal.nilawar@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/xe3p_lpg: Add support for Wa_16030224309
+
+Opt in to the GuC workaround, to ignore context completion status
+with preemption or preemption-to-idle in the CSB when the multi-queue
+feature is enabled, which is supported on Graphics Version 35.10.
+This WA is supported starting from GuC 70.73.
+
+Apply Wa_16030224309 to Graphics Version 35.10.
+
+v2: Place this code near to KLV WAs. -Lin Shuicheng
+
+Signed-off-by: Tangudu Tilak Tirumalesh <tilak.tirumalesh.tangudu@intel.com>
+Reviewed-by: Gustavo Sousa <gustavo.sousa@intel.com>
+Reviewed-by: Shuicheng Lin <shuicheng.lin@intel.com>
+Link: https://patch.msgid.link/20260925172722.238924-1-tilak.tirumalesh.tangudu@intel.com
+Signed-off-by: Matt Roper <matthew.d.roper@intel.com>
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/ptl: Add a new PTL PCI ID
+
+A new PCI ID for PTL.
+
+Bspec: 72574
+
+Signed-off-by: Matt Atwood <matthew.s.atwood@intel.com>
+Signed-off-by: Violet Monti <violet.monti@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20260922165607.129560-2-violet.monti@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/aspeed: Balance the display clock enable on teardown
+
+aspeed_gfx_load() enables the display clock without checking the return
+value and never disables it on probe failure or removal. devm_clk_get()
+only releases the clock reference, leaving the enable unbalanced.
+
+Use devm_clk_get_enabled() to handle enable failures and automatically
+disable and unprepare the clock on probe failure or removal.
+
+This issue was identified during our ongoing static-analysis research
+while reviewing kernel code.
+
+Fixes: 4f2a8f5898ec ("drm: Add ASPEED GFX driver")
+Co-developed-by: Ijae Kim <ae878000@gmail.com>
+Signed-off-by: Ijae Kim <ae878000@gmail.com>
+Signed-off-by: Myeonghun Pak <mhun512@gmail.com>
+Assisted-by: OpenAI:GPT-5.6
+Reviewed-by: Thomas Zimmermann <tzimmermann@suse.de>
+Signed-off-by: Thomas Zimmermann <tzimmermann@suse.de>
+Link: https://patch.msgid.link/20260913223019.89651-1-mhun512@gmail.com
+Link: https://patch.msgid.link/20260905080426.34224-1-kmehltretter@gmail.com
+
+rust_binder: add call site for `trace_transaction_update_buffer_release()`
+
+Call `trace_transaction_update_buffer_release()` when an outdated
+oneway transaction is superseded by a newer one.
+
+Signed-off-by: Sagar Taunk <sagartaunk@proton.me>
+Link: https://patch.msgid.link/20260927125622.676342-5-sagartaunk@proton.me
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+rust_binder: thread: wire up `transaction_buffer` `alloc/release` tracepoints
+
+Call `trace_transaction_alloc_buf()` right after a transaction buffer
+is successfully allocated in `copy_transaction_data()`, and call
+`trace_transaction_buffer_release()` when a buffer is freed via
+`BC_FREE_BUFFER` in `Thread::write()`.
+
+Signed-off-by: Sagar Taunk <sagartaunk@proton.me>
+Link: https://patch.msgid.link/20260927125622.676342-4-sagartaunk@proton.me
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+rust_binder: allocation: call trace_transaction_failed_buffer_release()
+
+Call `trace_transaction_failed_buffer_release()` when transaction
+fails in `NewAllocation`'s destructor. This provides visibility into
+the failed buffer releases.
+
+Signed-off-by: Sagar Taunk <sagartaunk@proton.me>
+Link: https://patch.msgid.link/20260927125622.676342-3-sagartaunk@proton.me
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+rust_binder: add transaction buffer tracepoints
+
+Add `binder_transaction_alloc_buf`, `binder_transaction_buffer_release`,
+and `binder_transaction_failed_buffer_release`, mirroring C Binder's
+`binder_buffer_class` events of the same names and following
+android's fork for the function signatures.
+
+Link: https://github.com/Rust-for-Linux/linux/issues/1226
+Suggested-by: Alice Ryhl <aliceryhl@google.com>
+Signed-off-by: Sagar Taunk <sagartaunk@proton.me>
+Link: https://patch.msgid.link/20260927125622.676342-2-sagartaunk@proton.me
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+rust_binderfs: add transaction_report feature entry
+
+rust_binderfs is missing the equivalent of commit f37b55ded8ed ("binder:
+add transaction_report feature entry"), which adds "transaction_report"
+to the binderfs feature list. This helps userspace determine if the
+BINDER_CMD_REPORT from the generic netlink API is supported.
+
+Cc: stable@vger.kernel.org
+Fixes: f14e0c8183bc ("rust_binder: report netlink transactions")
+Signed-off-by: Carlos Llamas <cmllamas@google.com>
+Reviewed-by: Alice Ryhl <aliceryhl@google.com>
+Link: https://patch.msgid.link/20260916120833.593407-1-cmllamas@google.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+drm/fb-helper: defer setup when fbdev_probe() fails, not just on -EAGAIN
+
+__drm_fb_helper_initial_config_and_unlock() calls
+drm_client_modeset_probe() first, which already fills in each
+mode_set->mode/num_connectors for every connected output, and only
+afterwards calls drm_fb_helper_single_fb_probe() to create
+fb_helper->fb and wire it into those mode_sets via
+drm_setup_crtcs_fb().
+
+If drm_fb_helper_single_fb_probe() fails with anything other than
+-EAGAIN (e.g. dev->driver->fbdev_probe() itself fails), the function
+bails out before drm_setup_crtcs_fb() runs and before setting
+fb_helper->deferred_setup. The client is left with mode_sets that
+have a mode and connectors but mode_set->fb == NULL, and nothing
+marks this fb_helper as needing a retry.
+
+__drm_fb_helper_restore_fbdev_mode_unlocked() only skips committing
+when fb_helper->deferred_setup is set, so a later .restore() call
+(drm_lastclose() on process exit, in this report) commits the stale
+mode_set through drm_client_modeset_commit() ->
+drm_client_modeset_commit_atomic() -> __drm_atomic_helper_set_config(),
+which hits WARN_ON(!set->fb).
+
+Mark fb_helper->deferred_setup on any drm_fb_helper_single_fb_probe()
+failure, not just -EAGAIN, so restore keeps skipping the commit until
+a later hotplug event successfully re-probes and re-populates
+mode_set->fb. The real error code is still returned to the caller
+unchanged.
+
+Reported-by: syzbot+ca23c8570669ead78867@syzkaller.appspotmail.com
+Closes: https://syzkaller.appspot.com/bug?extid=ca23c8570669ead78867
+Fixes: ca91a2758fce ("drm/fb-helper: Support deferred setup")
+Cc: stable@vger.kernel.org
+Signed-off-by: Nguyen Ngoc Thang <ngocthang2710.1999@gmail.com>
+Signed-off-by: Thomas Zimmermann <tzimmermann@suse.de>
+Link: https://patch.msgid.link/20260927075434.72658-1-ngocthang2710.1999@gmail.com
+Link: https://patch.msgid.link/20260917154743.1621-1-shechenglong@xfusion.com
+
+rust_binder: track caller location in BinderError
+
+Record the caller's location in BinderError using #[track_caller] and a
+new ErrorLocation wrapper around &'static Location<'static> across all
+BinderError constructors and From implementations. ErrorLocation
+implements Display by stripping the directory prefix so locations are
+formatted as filename.rs:line (e.g. process.rs:422).
+
+In Context::get_manager_node and Process::buffer_alloc, avoid passing
+BinderError::new_dead() or BinderError::from() as function pointers to
+Option::ok_or_else() and Result::map_err() so that #[track_caller]
+captures the call site in rust_binder correctly.
+
+Include the error location in the FailedTransaction debug print and
+prepare for recording it in the binder transaction log. Example output:
+
+  rust_binder: 840:4583 transaction async to 7656:0 failed ESRCH, code 1 size 428-16 line thread.rs:711
+
+Assisted-by: LLM
+Signed-off-by: Alice Ryhl <aliceryhl@google.com>
+Link: https://patch.msgid.link/20260930-binder-transaction-log-v2-2-8a15e9b8cae3@google.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+rust_binder: never return 0 from next_debug_id
+
+Retry if fetch_add returns 0 in next_debug_id() so that valid debug IDs
+start at 1 and 0 is never assigned, even if NEXT_DEBUG_ID wraps around.
+This allows 0 to be used as a sentinel for an absent or uninitialized
+debug_id (such as in TransactionInfo::to_node_debug_id and in
+transaction log entries).
+
+Assisted-by: LLM
+Signed-off-by: Alice Ryhl <aliceryhl@google.com>
+Link: https://patch.msgid.link/20260930-binder-transaction-log-v2-1-8a15e9b8cae3@google.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>

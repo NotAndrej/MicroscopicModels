@@ -1,0 +1,4153 @@
+dmaengine: switchtec-dma: make switchtec_dma_chans_release() void
+
+switchtec_dma_chans_release() always returned 0, and no caller
+checked it.
+
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Signed-off-by: Logan Gunthorpe <logang@deltatee.com>
+Link: https://patch.msgid.link/20260902062153.31048-5-logang@deltatee.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dmaengine: switchtec-dma: fix channel leak on registration failure
+
+switchtec_dma_chans_release() is called in three places but the
+underlying memory is not freed in all of those places. In order to
+clean this up, introduce a switchtec_dma_chans_free() helper that
+will free the memory.
+
+Ensure each call to switchtec_dma_chans_release() has a corresponding
+switchtec_dma_chans_free() call. (The release in switchtec_dma_remove()
+pairs with the free in switchtec_dma_release()).
+
+swdma_dev->chan_cnt is now set to the number of channels that succeeded
+when one fails to initialise, so switchtec_dma_chans_free() can still
+be used if not all channels succeed in being allocated.
+
+switchtec_dma_chans_free() also removes each channel from
+dma_dev->channels before freeing it, since the channel status ISR
+walks that list and would otherwise dereference freed memory.
+
+Fixes: 30eba9df76ad ("dmaengine: switchtec-dma: Implement hardware initialization and cleanup")
+Reported-by: Sashiko <sashiko-bot@kernel.org>
+Link: https://lore.kernel.org/dmaengine/20260717223024.9BB8A1F000E9@smtp.kernel.org
+Link: https://lore.kernel.org/dmaengine/20260727190604.397DB1F000E9@smtp.kernel.org
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Signed-off-by: Logan Gunthorpe <logang@deltatee.com>
+Link: https://patch.msgid.link/20260902062153.31048-4-logang@deltatee.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dmaengine: switchtec-dma: fix resource leak in alloc_chan_resources
+
+switchtec_dma_alloc_chan_resources() returns directly on any later
+failure, without ever freeing the descriptor rings and coherent DMA
+memory it just allocated. The dmaengine core does not call
+device_free_chan_resources() when device_alloc_chan_resources() fails,
+so the driver has to unwind its own partial state.
+
+The device-removed check also runs after ring_active and
+comp_ring_active have already been set true, so a failure there left
+the channel marked active despite alloc_chan_resources() reporting
+failure.
+
+Add an error-unwind path that disables the channel and frees the
+descriptor rings on every failure after allocation. ring_active and
+comp_ring_active are cleared under the same locks
+switchtec_dma_free_chan_resources() already uses, since the completion
+tasklet checks comp_ring_active under complete_lock before touching
+the completion ring, and a stale IRQ can still be in flight when this
+unwind path runs.
+
+Reported-by: Sashiko <sashiko-bot@kernel.org>
+Link: https://lore.kernel.org/dmaengine/20260707165555.350951F000E9@smtp.kernel.org
+Fixes: 30eba9df76ad ("dmaengine: switchtec-dma: Implement hardware initialization and cleanup")
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Signed-off-by: Logan Gunthorpe <logang@deltatee.com>
+Link: https://lore.kernel.org/dmaengine/20260707165555.350951F000E9@smtp.kernel.org/T/#u
+Link: https://patch.msgid.link/20260902062153.31048-3-logang@deltatee.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dmaengine: switchtec-dma: fix double-free in switchtec_dma_free_desc()
+
+switchtec_dma_free_desc() frees swdma_chan->hw_sq, hw_cq, and every
+desc_ring[] entry without clearing the pointers afterward. If
+switchtec_dma_alloc_chan_resources() fails partway through and calls
+it during unwind, then a later retry of alloc_chan_resources() fails
+in switchtec_dma_alloc_desc() before reallocating one of those
+pointers, its own failure path calls switchtec_dma_free_desc() again
+and frees the same, already-freed pointers a second time.
+
+NULL out each pointer as it's freed so a subsequent call is a no-op
+for anything already released.
+
+Fixes: 30eba9df76ad ("dmaengine: switchtec-dma: Implement hardware initialization and cleanup")
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Signed-off-by: Logan Gunthorpe <logang@deltatee.com>
+Link: https://patch.msgid.link/20260902062153.31048-2-logang@deltatee.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+ASoC: codecs: rt5682s: disable jack detection work on shutdown
+
+The jack detection and button check works can queue each other. The
+shutdown path cancels jack_detect_work first, but jd_check_work can
+queue it again after that cancellation returns. Canceling jd_check_work
+then leaves jack_detect_work pending or running while the device is
+reset and, on removal, its managed resources are released.
+
+Disable and drain both delayed works so neither callback can revive the
+other after its cancellation. The I2C remove callback uses the same
+shutdown path.
+
+This issue was identified during our ongoing static-analysis research
+while reviewing kernel code.
+
+Fixes: c07ac3ee76e5 ("ASoC: rt5682s: Fix the wrong jack type detected")
+Cc: stable@vger.kernel.org # 6.10+
+Assisted-by: LLM
+Co-developed-by: Ijae Kim <ae878000@gmail.com>
+Signed-off-by: Ijae Kim <ae878000@gmail.com>
+Signed-off-by: Myeonghun Pak <mhun512@gmail.com>
+Link: https://patch.msgid.link/20261003041045.650207-1-mhun512@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+dt-bindings: dma: qcom,gpi: Document GPI DMA engine for Maili
+
+Document the GPI DMA engine on the Maili platform.
+
+Signed-off-by: Jyothi Kumar Seerapu <jyothi.seerapu@oss.qualcomm.com>
+Acked-by: Mukesh Kumar Savaliya <mukesh.savaliya@oss.qualcomm.com>
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Link: https://patch.msgid.link/20260901-maili_gpi_binding-v2-1-c10dd2324a09@oss.qualcomm.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dmaengine: qcom: bam_dma: Defer IRQ trigger type to device tree
+
+The driver hardcodes IRQF_TRIGGER_HIGH when registering the BAM
+interrupt, which overrides the trigger type specified in the device
+tree. On Qualcomm Shikra SoC, the A2 BAM signals an edge interrupt
+to the apps processor; registering it as level-high causes the
+interrupt to not fire, resulting in missed DMA completions.
+
+Use IRQF_TRIGGER_NONE instead, which causes the kernel to use the
+trigger type already configured by platform_get_irq() when it parsed
+the device tree interrupts property. This makes the driver
+platform-agnostic.
+
+Fixes: e7c0fe2a5c84 ("dmaengine: add Qualcomm BAM dma driver")
+Co-developed-by: Deepak Kumar Singh <deepak.singh@oss.qualcomm.com>
+Signed-off-by: Deepak Kumar Singh <deepak.singh@oss.qualcomm.com>
+Signed-off-by: Vishnu Santhosh <vishnu.santhosh@oss.qualcomm.com>
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Link: https://patch.msgid.link/20260717-qcom-bam-dma-irq-trigger-v1-1-6405eac86f00@oss.qualcomm.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+drm/xe/sysctrl: Add generic mailbox passthrough debugfs entry
+
+Add a "mailbox" debugfs entry that allows any System Controller
+mailbox command to be issued for bring-up and debug. group and
+command are supplied by the caller as the first two tokens of every
+write, followed by optional per-command response timeout and
+response-length overrides and the payload bytes:
+
+- Usage: echo "<group> <command> [timeout=<ms>] [resplen=<N>] [byte0 byte1 ...]" \
+             > /sys/kernel/debug/dri/0/sc/mailbox
+         cat /sys/kernel/debug/dri/0/sc/mailbox
+
+Signed-off-by: Anoop Vijay <anoop.c.vijay@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20260930133451.667270-8-anoop.c.vijay@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/sysctrl: Add RAS error injection debugfs interface
+
+Add debugfs interface for exercising System Controller's RAS error
+injection command, used to validate RAS error detection and recovery
+paths.
+
+Command details:
+- Group ID: 0x02 (diag group)
+- Command ID: 0x7E (XE_SYSCTRL_CMD_DIAG_RAS_ERR_INJECT)
+- Usage: echo "<ras_block_id> <ras_sub_block_id> <err_type> [params]" \
+             > /sys/kernel/debug/dri/0/sc/ras_error_inject
+         cat /sys/kernel/debug/dri/0/sc/ras_error_inject
+
+This command requires the diag application to have completed firmware
+boot and initialization (late-bind loaded). Both cat and echo are
+rejected with -ENODEV until xe_sysctrl_is_diag_fw_ready() reports the
+diag firmware as ready: the readiness check is done in .open(), so the
+file stays visible under sc/ but is inaccessible for both read and
+write until the diag firmware becomes ready.
+
+Signed-off-by: Anoop Vijay <anoop.c.vijay@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20260930133451.667270-7-anoop.c.vijay@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+drm/xe/sysctrl: Add sysctrl debugfs infrastructure and loopback test interface
+
+Add debugfs support for exercising System Controller mailbox
+interface from userspace. This adds the "sc/" debugfs root
+directory and a "loopback" entry that sends an arbitrary byte
+payload to the Core group's inverted-loopback command (group=0xFF,
+cmd=0x03) and reports the response:
+
+  echo "0x11 0x22 0x33 0x44" > /sys/kernel/debug/dri/0/sc/loopback
+  cat /sys/kernel/debug/dri/0/sc/loopback
+
+Signed-off-by: Anoop Vijay <anoop.c.vijay@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20260930133451.667270-6-anoop.c.vijay@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+
+dmaengine: sun6i-dma: Implement support for Allwinner A733 DMA controller
+
+Implement support for the Allwinner A733 DMA controller by defining
+A733-specific register offsets, bitfield masks, and the
+`sun60i_a733_dma_cfg` configuration structure.
+
+This includes the IRQ stride, offsets, and channel counts specific to the
+A733, as well as the 32G mask for high-address fields in the LLI. Add
+`sun60i_a733_dma_cfg`, which ties all the refactored functionality
+together for A733.
+
+Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Link: https://patch.msgid.link/20260826-sun60i-a733-dma-v5-5-abc5229b441e@gmail.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dt-bindings: dmaengine: sun50i-a64-dma: Add allwinner,sun60i-a733-dma compatible string
+
+Add `allwinner,sun60i-a733-dma` to the list of compatible strings for the
+`sun50i-a64-dma` dtbinding documentation.
+
+While the A733 DMA controller shares many similarities with the sun50i-a64
+DMA controller, it requires a specific configuration due to differences in:
+- Interrupt register layout and mapping.
+- Number of channels per interrupt register.
+- Support for higher (32G) address widths in LLI parameters.
+
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+Link: https://patch.msgid.link/20260826-sun60i-a733-dma-v5-4-abc5229b441e@gmail.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dmaengine: sun6i-dma: Add num_channels_per_reg for flexible interrupt mapping
+
+The `sun6i-dma` driver previously assumed a fixed number of channels
+per interrupt register. For example, `sun6i_kill_tasklet` was hardcoded
+to disable interrupts only for registers 0 and 1. `DMA_MAX_CHANNELS` was
+also not in used previously, and the old SoCs never has more than 16
+channels.
+
+The A733 has a different interrupt structure where the number of
+channels per register may differ. Add `num_channels_per_reg` to `struct
+sun6i_dma_config` to make the interrupt handling logic handware-agnostic
+Update `sun6i_dma_interrupt`, `sun6i_dma_start_desc`, and
+`sun6i_kill_tasklet` to use this value.
+
+Additionally, set `DMA_MAX_CHANNELS` to 16 to ensure loops over
+interrupts are correctly bounded, aligning with the hardware
+specifications.
+
+Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Link: https://patch.msgid.link/20260826-sun60i-a733-dma-v5-3-abc5229b441e@gmail.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dmaengine: sun6i-dma: Support variable address widths using masks
+
+The Allwinner A733 DMA controller supports higher addresses (up to
+32G) compared to previous generations. The existing `sun6i_dma_set_addr`
+function uses hardcoded logic for setting the high-address bits in the
+LLI parameters.
+
+Add `src_high_addr_mask` and `dst_high_addr_mask` to `struct
+sun6i_dma_config` to handle different high-address bitfield mappings.
+Update `sun6i_dma_set_addr` to use these masks via `field_prep()`,
+allowing the driver to support variable address widths.
+
+Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Link: https://patch.msgid.link/20260826-sun60i-a733-dma-v5-2-abc5229b441e@gmail.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dmaengine: sun6i-dma: Refactor to support A733 interrupt and register handling
+
+The `sun6i-dma` driver currently uses hardcoded logic for interrupt
+handling (reading/writing interrupt enable and status registers) and
+register dumping.
+
+To support the Allwinner A733, which has a different register layout and
+interrupt handling logic, add `irq_stride`, `irq_en_offset`, and
+`irq_stat_offset` to `struct sun6i_dma_config`. Implement generic
+`sun6i_read/write_irq_*` functions using these new configuration fields
+to accommodate different hardware revisions.
+
+Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+Reviewed-by: Frank Li <Frank.Li@nxp.com>
+Link: https://patch.msgid.link/20260826-sun60i-a733-dma-v5-1-abc5229b441e@gmail.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+ASoC: stm: stm32_i2s: request IRQ after regmap initialization
+
+The ISR accesses the managed regmap, but probe requests the IRQ before
+creating it. An early interrupt can reach an uninitialized regmap.
+Reverse-order cleanup can free the regmap while the IRQ remains active.
+
+Request the IRQ after regmap initialization so probe unwind and
+removal free and synchronize it before releasing the regmap.
+
+The teardown ordering issue was found by static analysis.
+
+Fixes: e4e6ec7b127c ("ASoC: stm32: Add I2S driver")
+Cc: stable@vger.kernel.org
+Assisted-by: LLM
+Co-developed-by: Ijae Kim <ae878000@gmail.com>
+Signed-off-by: Ijae Kim <ae878000@gmail.com>
+Signed-off-by: Myeonghun Pak <mhun512@gmail.com>
+Link: https://patch.msgid.link/20261004043451.1138613-1-mhun512@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+dt-bindings: dma: mediatek,uart-dma: add mt6572
+
+Add a compatible string for the mt6572 APDMA, that is compatible with
+mt6577 IP.
+
+Signed-off-by: Roman Vivchar <rva333@protonmail.com>
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Reviewed-by: AngeloGioacchino Del Regno <angelogioacchino.delregno@collabora.com>
+Link: https://patch.msgid.link/20260914-6572-dt-uartdma-v1-1-b26b429ab68c@protonmail.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+wifi: mac80211_hwsim: add NAN Instant Communication support
+
+Advertise Instant Communication (IC) support, and when it is enabled:
+
+- Transmit the discovery beacons disregarding the role and the state,
+  with the configured beacon interval and the NAN attributes set by
+  user space.
+- Accept beacons that carry a Service ID List or a Subscribe Service
+  ID List attribute at any time, so that they are forwarded to
+  mac80211.
+- Process discovery beacons received during non DW slots for anchor
+  master tracking and synchronization.
+
+Assisted-by: GitHubCopilot:claude-opus-5
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Reviewed-by: Benjamin Berg <benjamin.berg@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-12-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211_hwsim: nan: Handle more of the NAN configuration
+
+- Use the discovery beacon interval configured by user space instead of
+  always using hardcoded 100 TUs.
+- Append the NAN attributes set by user space to the locally generated
+  ones in the discovery beacons.
+
+Assisted-by: GitHubCopilot:claude-opus-5
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-11-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211_hwsim: nan: prepare for more configurable NAN settings
+
+In preparation for handling more of the NAN configuration setting, do
+some refactoring and cleanup:
+
+ - Extract mac80211_hwsim_nan_set_config() and call it both when NAN is
+   started and when the configuration changes.
+ - Add NAN_BEACON_ELEM_LEN instead of the hardcoded 27.
+
+Assisted-by: GitHubCopilot:claude-opus-5
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-10-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211_hwsim: nan: use ieee80211_is_nan_beacon() helper
+
+Use the new ieee80211_is_nan_beacon() helper to identify NAN beacons
+instead of open-coding the cluster ID and vendor element checks.
+
+Assisted-by: GitHubCopilot:claude-opus-5
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-9-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: ieee80211: add NAN service ID list attribute definitions
+
+Add the Service ID List and Subscribe Service ID List NAN attribute
+IDs. These are needed to filter in NAN beacons during Instant
+Communication.
+
+Assisted-by: GitHubCopilot:claude-opus-5
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-8-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211: accept NAN beacons only when IC is enabled
+
+Accept NAN beacons in the Rx path only when Instant Communication
+(IC) is enabled in the NAN configuration.
+
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-7-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211: nan: allow Rx registration for NAN beacons
+
+Instant Communication requires user space to track the NAN beacons, so
+let it register for Rx of beacons on a NAN interface.
+
+Assisted-by: GitHubCopilot:claude-opus-5
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-6-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: cfg80211: do not use NAN beacons to update the BSS table
+
+As NAN beacons have a different structure compared to beacons
+defined in the IEEE802.11 specification, e.g., they do not contain
+a SSID element etc., they cannot be used to update the BSS table.
+
+Add a utility function to check if a frame is a NAN beacon and
+use it do return early in cfg80211_inform_bss_frame_data().
+
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-5-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: cfg80211: nan: check Rx registration for NAN beacons
+
+Instant Communication requires user space to track the NAN beacons, so
+fail device registration when the device declares NAN Device support
+for Instant Communication but doesn't support Rx registration for
+beacon frames.
+
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-4-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211: nan: Update NAN configuration copy
+
+Copy the Instant Communication flag when storing the NAN
+configuration.
+
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-3-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: cfg80211: nan: add Instant Communication support
+
+Add NL80211_NAN_CONF_INSTANT_COMM flag to let user space request that
+the NAN synchronization logic starts Instant Communication (IC) as
+defined in Chapter 13 of the Wi-Fi Aware Specification v4.0.
+
+Add NL80211_NAN_CAPA_INSTANT_COMM for drivers to advertise it. The
+capability requires configurable synchronization support, and IC
+requests are rejected if it isn't advertised.
+
+When IC is enabled, user space must also configure the discovery
+beacon interval. The IC schedule is expected to be configured
+by user space.
+
+Signed-off-by: Ilan Peer <ilan.peer@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20261005084458.3666739-2-ilan.peer@intel.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+drm/msm/gem: Drop use of drm_prime_sg_to_page_array()
+
+Now that we've removed any use of the page array outside of paths that
+are restricted to native (non-imported) objs, we can remove use of the
+deprecated function and allow msm_obj->pages to be NULL for imported
+dma-bufs.
+
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Acked-by: Christian König <christian.koenig@amd.com>
+Patchwork: https://patchwork.freedesktop.org/patch/757711/
+Message-ID: <20261002152948.85308-7-robin.clark@oss.qualcomm.com>
+
+drm/msm/gem: Stop calling get_pages() for imported dma-bufs
+
+Use msm_obj->sgt rather than msm_obj->pages to determine that a obj is
+resident.  The sgt is populated up-front for imported dma-bufs, so we
+will never go down the get_pages() path for imported objects.
+
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Acked-by: Christian König <christian.koenig@amd.com>
+Patchwork: https://patchwork.freedesktop.org/patch/757710/
+Message-ID: <20261002152948.85308-6-robin.clark@oss.qualcomm.com>
+
+drm/msm/gem: Stop exposing a page array
+
+The remaining callers of msm_gem_pin_pages_locked() and
+msm_gem_get_pages_locked() don't actually care about pages, other
+than as a conduit for returning an error.  So convert them to
+just directly return an int instead.
+
+And rename _get_pages_locked() to _make_resident_locked() to
+better reflect it's purpose.
+
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Acked-by: Christian König <christian.koenig@amd.com>
+Patchwork: https://patchwork.freedesktop.org/patch/757708/
+Message-ID: <20261002152948.85308-5-robin.clark@oss.qualcomm.com>
+
+drm/msm/gem: Use get_pages() directly in vmap path
+
+Split out a helper to check madv state, and inline what remains of
+msm_gem_get_pages_locked() in get_vaddr().  The vmap path is already
+disallowed on imported dma-bufs.  And the rest of the callers of
+msm_gem_get_pages_locked() don't actually care about the pages, they
+just want to know that the obj is resident.
+
+This gets us one step closer to not actually caring about the page
+array for imported dma-bufs.
+
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Acked-by: Christian König <christian.koenig@amd.com>
+Patchwork: https://patchwork.freedesktop.org/patch/757704/
+Message-ID: <20261002152948.85308-4-robin.clark@oss.qualcomm.com>
+
+drm/msm/gem: Mmap imported dma-bufs via the exporter
+
+This was always the way it was supposed to work, and when we drop the
+page array for imported dma-bufs our fault handling path will no longer
+work.
+
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Reviewed-by: Christian König <christian.koenig@amd.com>
+Patchwork: https://patchwork.freedesktop.org/patch/757703/
+Message-ID: <20261002152948.85308-3-robin.clark@oss.qualcomm.com>
+
+drm/msm/gem: Add helper to check if resident
+
+Mostly we don't care about the page array, mapping/etc works in terms of
+the sgt.  Add a helper to prepare for allowing the page array to be NULL
+for imported dma-bufs.
+
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Acked-by: Christian König <christian.koenig@amd.com>
+Patchwork: https://patchwork.freedesktop.org/patch/757702/
+Message-ID: <20261002152948.85308-2-robin.clark@oss.qualcomm.com>
+
+drm/msm: Sync registers from mesa
+
+Sync changes from mesa commit 81fae85847d2 ("freedreno/registers: Sync
+xml changes back from kernel").
+
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Patchwork: https://patchwork.freedesktop.org/patch/757953/
+Message-ID: <20261003223723.400020-1-robin.clark@oss.qualcomm.com>
+
+drm/msm/a5xx: don't read the GPMU registers on GPUs without a GPMU
+
+Only a530/a540 have a GPMU.  On the other a5xx parts, reading the
+0xa800-0xac60 GPMU aperture during a crashdump resets the board -- on
+sda660 (a512) a GPU hang thus reboots the SoC instead of recovering.
+
+Split the GPMU block into its own array and collect it only when a GPMU
+is present.
+
+Fixes: e20c9284c8f2 ("drm/msm/adreno: Add support for Adreno 510 GPU")
+Assisted-by: LLM
+Signed-off-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Patchwork: https://patchwork.freedesktop.org/patch/754867/
+Message-ID: <20260920-a5xx-no-gpmu-v1-1-714200254f76@oss.qualcomm.com>
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+
+ALSA: n64: don't use GFP_DMA when calling dma_alloc_coherent()
+
+dma_alloc_coherent() allocates the DMA buffer with the device's addressing
+limitation in mind; the DMA core picks the zone from the device's coherent
+DMA mask and ignores GFP_DMA passed by the caller.  Remove the redundant
+GFP_DMA flag.
+
+Link: https://lore.kernel.org/20260903111836.1777265-4-hebaoquan@kylinos.cn
+Signed-off-by: Baoquan He <hebaoquan@kylinos.cn>
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+Cc: Christoph Hellwig <hch@lst.de>
+Cc: Harry Yoo <harry@kernel.org>
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+wifi: mac80211: keep the BSS color while a color change is pending
+
+When a BSS color change starts, mac80211 tells the driver that the BSS
+color is disabled, as the Beacon frames say during the countdown, but it
+also sets the color to 0. While the BSS Color Disabled subfield is 1, an
+HE STA shall keep using its nonzero color, the one it used before, in the
+BSS_COLOR of the HE PPDUs it transmits (IEEE Std 802.11-2024, 26.11.4),
+and a driver can only do so if it still knows the color.
+
+Keep the current color and only clear enabled.
+
+Assisted-by: LLM
+Signed-off-by: Andrei-Alexandru Bleortu <me@andrei-z.com>
+Link: https://patch.msgid.link/e696e399eee2f42c2907c45c85aa894705bee1bf.1791111135.git.me@andrei-z.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211: remove redundant null check in ieee80211_assign_beacon()
+
+The else-if branch condition 'old && old->mbssid_ies' already
+guarantees 'old' is non-NULL. The inner 'old &&' in
+'if (old && old->rnr_ies)' is therefore redundant; remove it.
+
+Signed-off-by: Aloka Dixit <aloka.dixit@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261002-csa_cca_fix-v1-2-b83a998aeb44@oss.qualcomm.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+Revert "wifi: mac80211: do not use old MBSSID elements"
+
+Commit a519be2f5d95 ("wifi: mac80211: do not use old MBSSID
+elements") fixed the incorrect inclusion of stopped/removed
+non-transmitted profiles from the Beacon frames, but it caused
+a regression for channel switch (CSA) and BSS color change (CCA)
+operations initiated from hostapd.
+
+Hostapd passes two Beacon templates to kernel for CSA and CCA -
+(1) beacon_csa/beacon_color_change used during the countdown.
+(2) beacon_after/beacon_next used after the countdown completes.
+Hostapd relies on the kernel to include the old MBSSID elements
+while sending beacon_csa/beacon_color_change templates to the
+driver.
+
+This path is now broken and results in CSA/CCA failure.
+
+Including existing MBSSID elements explicitly makes the netlink
+buffer larger than default 4 KB depending on the number of APs
+which would need unnecessary complication to pre-calculate the
+buffer length.
+
+Revert the commit to fix the regression.
+
+Regarding the original issue fixed by the reverted commit -
+Hostapd now has a new commit which always includes at least one
+MBSSID element when the feature is enabled, hence when all
+non-transmitted profiles are removed, this empty element ensures
+that stopped profiles are not advertised.
+
+Fixes: a519be2f5d95 ("wifi: mac80211: do not use old MBSSID elements")
+Signed-off-by: Aloka Dixit <aloka.dixit@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261002-csa_cca_fix-v1-1-b83a998aeb44@oss.qualcomm.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211: Guard FILS discovery and unsolicited broadcast probe response
+
+According to IEEE Std 802.11-2024, subclause 11.45.2.1 FILS Discovery
+frame transmission, only a transmitting BSS shall transmit a FILS
+Discovery frame. Currently, BSS_CHANGED_FILS_DISCOVERY is set
+unconditionally for all the BSSs. Hence, add a check to allow setting
+the FILS Discovery flag only for a transmitting BSS.
+
+Similarly, IEEE Std 802.11-2024, subclause 26.17.2.3.2 AP behavior for
+fast passive scanning, mentions that unsolicited broadcast probe
+response frame shall be transmitted only by a transmitting BSS. Hence,
+add a check to allow setting the BSS_CHANGED_UNSOL_BCAST_PROBE_RESP only
+for a transmitting BSS.
+
+Currently in user-space there is no restriction on sending this for
+non-transmitting BSS, thus it may send these for those BSSs as well.
+While this is not a valid configuration, returning an error here could
+be fatal because failing 'start_ap' or 'update_ap' operation would result
+in failure of bringing up those BSSs. Thus, to maintain the compatibility
+with existing user-space, ignore the config for non-transmitting BSS silently.
+
+Signed-off-by: Manish Dharanenthiran <manish.dharanenthiran@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261001-fils-v3-1-55c5628f9d1d@oss.qualcomm.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: carl9170: NUL terminate string in debugfs
+
+The "buf" buffer comes from the user.  We use it to store a number or
+two so it doesn't need to be large.  It gets passed to sscanf() in the
+write functions such as carl9170_debugfs_erp_write().  Ensure that
+buffer is NUL terminated.
+
+This is debugfs so it's root only.
+
+Fixes: 00c4da27a421 ("carl9170: firmware parser and debugfs code")
+Signed-off-by: Dan Carpenter <error27@gmail.com>
+Acked-by: Christian Lamparter <chunkeey@gmail.com>
+Acked-by: Jeff Johnson <jjohnson@kernel.org>
+Link: https://patch.msgid.link/674270ab4aeefa1982362c0ea4132427e14f15eb.1790839793.git.error27@gmail.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: b43legacy: debugfs: NUL terminate string in debugfs
+
+The "buf" buffer is PAGE_SIZE and allocated with kzalloc().  We store a
+string from the user in it and then pass it to sscanf() in the write
+functions such as tsf_write_file().  The buffer is only used to store a
+number so we never come close to filling up the whole PAGE_SIZE.  Reserve
+the last character of the page for a NUL terminator.
+
+This is debugfs so it's root only.
+
+Fixes: 75388acd0cd8 ("[B43LEGACY]: add mac80211-based driver for legacy BCM43xx devices")
+Signed-off-by: Dan Carpenter <error27@gmail.com>
+Link: https://patch.msgid.link/909ea7a88658b5e7c183bf0fda31687a91d73818.1790839793.git.error27@gmail.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: b43: don't pass unterminated string to sscanf()
+
+The "buf" buffer is a PAGE_SIZE and allocated with kzalloc().  We store
+a string from the user in it and then pass it to sscanf() in the write
+functions such as shm32write__write_file().  Only a few numbers are
+stored in the buffer so it never comes close to filling up the whole
+PAGE_SIZE.  Reserve the last character of the page for a NUL terminator.
+
+This is debugfs so it's root only.
+
+Fixes: 75388acd0cd8 ("[B43LEGACY]: add mac80211-based driver for legacy BCM43xx devices")
+Signed-off-by: Dan Carpenter <error27@gmail.com>
+Link: https://patch.msgid.link/b396713e697c7411b23a2157e2102c347ac900bc.1790839793.git.error27@gmail.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211: set SP in reg connectivity with any channel
+
+The regulatory connectivity element is informational and for
+debug, per spec, but that didn't stop some situations/tests
+from requiring certain bits to be set, notably the SP bit to
+be set if any channel is available for AFC client behaviour,
+even if that seems to reduce the utility of the bit.
+
+Set the bit accordingly by initialising the flags to NO_AFC
+and then masking for all enabled channels.
+
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+Reviewed-by: Emmanuel Grumbach <emmanuel.grumbach@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20260930120507.2ba7e2905019.I6d589cf60434ba9d3e007fe4537c8c8e2aeb7415@changeid
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211: fix and clean up protected TWT support
+
+The "twt_protected" flag in the link/bss_conf information
+really isn't right since this is negotiated via RSNX and
+therefore cannot differ per link. Move it to be a per-STA
+indication and also derive it from the new assoc request
+flag since that gets used with security profile.
+
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+Reviewed-by: Ilan Peer <ilan.peer@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20260930120021.844fde440b63.I80999965c70e50d756ab62833fc7f53f2481cf3d@changeid
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: cfg80211: add protected TWT assoc flag
+
+Protected TWT support is indicated in RSNX, but RSNX may
+be used from security profile now, and not be present in
+the association response frame, so the logic in mac80211
+to determine it doesn't/won't really work.
+
+Add a flag for wpa_supplicant to indicate if protected
+TWT is supported in the association, it can easily check
+this based on the RSNX data that was used.
+
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+Reviewed-by: Ilan Peer <ilan.peer@intel.com>
+Signed-off-by: Miri Korenblit <miriam.rachel.korenblit@intel.com>
+Link: https://patch.msgid.link/20260930120021.1eb6760356f2.Ie4962eaca97be29c7f08043d615534c7aeb3f370@changeid
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211_hwsim: reserve headroom for software encryption
+
+mac80211_hwsim accepts CCMP and GCMP keys in mac80211_hwsim_set_key()
+and encrypts unicast data frames itself in mac80211_hwsim_tx(), through
+ieee80211_encrypt_tx_skb(). It asks mac80211 to reserve tailroom for the
+MIC, but not headroom for the CCMP or GCMP header.
+
+Reserve the header as driver headroom.
+
+Signed-off-by: Felix Fietkau <nbd@nbd.name>
+Link: https://patch.msgid.link/20260930084729.3000295-1-nbd@nbd.name
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+ALSA: usb-audio: Add quirk for Shanling UP4
+
+The Shanling UP4 (0a12:1244, CSR-based, UAC1, full speed) sets the
+MaxPacketsOnly bit in its AS isochronous endpoint descriptor. With
+UAC_EP_CS_ATTR_FILL_MAX set, the driver fills every 1 ms packet up to
+wMaxPacketSize, i.e. 48 frames, regardless of the sample rate. At
+44.1 kHz the device expects 44/45 frames per packet and outputs only
+silence. 48 kHz works because both packet sizes are the same there.
+
+Measured with aplay on hw:UP4,0, 4 s of S16_LE stereo:
+
+  before: 44.1 kHz consumed at ~48030 frames/s, done in 3.68 s, silent
+  after:  44.1 kHz consumed at ~44220 frames/s, done in 4.00 s, audible
+
+48 kHz plays fine both before and after the change. Regular music
+playback at 44.1 kHz through PipeWire sounds fine as well.
+
+Clear the attribute for this device, as is already done for the MOTU
+MicroBook IIc. Since the packet sizes are equal at 48 kHz, this does
+not change anything for other devices that may share this CSR USB ID
+and only use 48 kHz.
+
+Link: https://lore.kernel.org/all/CAPHAwzdUNRbZjBQuYKLf18EK_QGq0gR6Vx3YMZ=ffYKBogUtLA@mail.gmail.com/
+Signed-off-by: Vadym Shevchuk <0xsheff@gmail.com>
+Link: https://patch.msgid.link/20261005125953.190316-1-0xsheff@gmail.com
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+wifi: cfg80211: process pending events before connect/disconnect requests
+
+cfg80211 reports connect results and disconnects through wdev->event_list,
+processed asynchronously by cfg80211_event_work(). The state that
+cfg80211_connect() and cfg80211_disconnect() reason about can therefore
+lag behind what the driver has already reported.
+
+cfg80211_disconnect() relies on that asynchronous processing on purpose:
+when the interface is connected it leaves wdev->u.client.ssid_len alone,
+expecting __cfg80211_disconnected() to clear it later:
+
+	if (!wdev->connected)
+		wdev->u.client.ssid_len = 0;
+
+If userspace reconnects before that deferred clear has run,
+cfg80211_connect() installs the new SSID and the queued EVENT_DISCONNECTED
+then wipes it again, together with wdev->connected, wdev->connect_keys and
+wdev->conn_owner_nlportid.
+
+The connection result of the new connection is subsequently processed with
+ssid_len == 0, so the BSS lookup in __cfg80211_connect_result() cannot
+match any BSS and WARN_ON(bss_not_found) triggers, dropping the connection
+result and leaving userspace waiting for a connection that is never
+reported. The same happens in cfg80211_roamed(). The zero ssid_len
+additionally defeats the -EALREADY and connection-owner checks of the
+following request, as both are skipped when ssid_len is zero.
+
+Fix this by draining the pending events before the connect and disconnect
+handlers inspect the interface state. Both run under the wiphy mutex,
+which cfg80211_process_rdev_events() requires, so no new lock ordering is
+introduced; this mirrors what cfg80211_change_iface() already does.
+
+Signed-off-by: Huang Xiangping <huangxiangping88@163.com>
+Link: https://patch.msgid.link/20260929035649.33538-1-huangxiangping88@163.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: ieee80211: type-check (extended) element functions
+
+Type-check element finding functions and element iteration macros,
+so that when constants are given for the (extended) ID they must
+be from the appropriate enum, otherwise an enum compare compiler
+warning will trigger.
+
+Two places are using element iteration for subelements, but don't
+have the outer element as a struct element, so they need casts to
+avoid the warning now, but overall this will flag issues like the
+one in the previous commit.
+
+Link: https://patch.msgid.link/20260928193832.706fb927f309.I0f8702dc218b56470017d2fcf8fff2980946e818@changeid
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211: fix TPE in channel switch wrapper parsing
+
+WLAN_EID_TX_POWER_ENVELOPE is a regular (non-extended) element,
+but I accidentally used cfg80211_find_ext_elem for it, and it
+should be a loop since multiple can be given. Fix both issues.
+
+Link: https://patch.msgid.link/20260928193832.a3deb0415eaf.I8b07b323ba83173b570bc07ed61f4130b8aff04f@changeid
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: mac80211: Do not report BSS parameters in AP station info
+
+Do not report NL80211_STA_INFO_BSS_PARAM for station information
+generated on AP interfaces, as beacon interval, DTIM period, CTS
+protection, short preamble and short slot time are AP BSS configuration
+parameters already managed by userspace.
+
+Retain BSS parameter reporting for STA interfaces, where these
+parameters describe the BSS to which the station is associated.
+
+Use the per-link BSS configuration when populating BSS parameters for
+STA link station information.
+
+Signed-off-by: Aaradhana Sahu <aaradhana.sahu@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260928101506.726663-1-aaradhana.sahu@oss.qualcomm.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: brcmfmac: Add clm_blob firmware for brcmfmac43456-sdio
+
+On Ubuntu 26.10 these firmware file are missing inside the initrd when
+including the brcmfmac kernel module:
+
+```
+/usr/lib/firmware/brcm/brcmfmac43436-sdio.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43456-sdio.clm_blob.zst
+```
+
+So include the clm_blob firmware file for brcmfmac43456-sdio similar to
+the other firmware files.
+
+Signed-off-by: Benjamin Drung <benjamin.drung@canonical.com>
+Reviewed-by: Matthias Brugger <mbrugger@suse.com>
+Acked-by: Arend van Spriel <arend.vanspriel@broadcom.com>
+Link: https://patch.msgid.link/20260923203739.2560527-3-benjamin.drung@canonical.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: brcmfmac: Add per-board clm_blob firmware binaries
+
+On Ubuntu 26.10 these firmware file are missing inside the initrd when
+including the brcmfmac kernel module:
+
+```
+/usr/lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,3-model-b.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43430b0-sdio.raspberrypi,model-zero-2-w.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43436-sdio.raspberrypi,model-zero-2-w.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43455-sdio.raspberrypi,3-model-a-plus.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43455-sdio.raspberrypi,3-model-b-plus.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43455-sdio.raspberrypi,4-compute-module.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43455-sdio.raspberrypi,5-compute-module.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43455-sdio.raspberrypi,5-model-b.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43455-sdio.raspberrypi,500.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43456-sdio.raspberrypi,4-compute-module.clm_blob.zst
+/usr/lib/firmware/brcm/brcmfmac43456-sdio.raspberrypi,400.clm_blob.zst
+```
+
+Commit 885f256f61f9 ("brcmfmac: Add clm_blob firmware files to modinfo")
+added clm_blob firmware binaries, but did not add them for per-board
+firmware binaries. So add a similar glob for the per-board firmware
+binaries.
+
+Signed-off-by: Benjamin Drung <benjamin.drung@canonical.com>
+Reviewed-by: Matthias Brugger <mbrugger@suse.com>
+Acked-by: Arend van Spriel <arend.vanspriel@broadcom.com>
+Link: https://patch.msgid.link/20260923203739.2560527-2-benjamin.drung@canonical.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: brcmfmac: Set extsae_pwe parameter to Infineon firmware in SAP mode
+
+Parse and configure the extsae_pwe according to the information from the
+supported rate/extended support rate and RSNX IE
+
+Parse the beacon IEs on start_ap() and set the extsae_pwe iovar.
+Set sae_pwe to 2 when the RSNX IE advertises H2E, 1 when an H2E-only
+membership selector is present, 0 otherwise.
+
+The changes are tested with FW Version 7.45.286
+
+Signed-off-by: Girish Rudrappa <girishbukkasagara.rudrappa@infineon.com>
+Acked-by: Arend van Spriel <arend.vanspriel@broadcom.com>
+Link: https://patch.msgid.link/20260922062458.3550-1-girishbukkasagara.rudrappa@infineon.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: brcmfmac: bound NVRAM comment parsing
+
+The NVRAM comment handler searches for a newline with strchr() even
+though its input is a firmware buffer with an explicit length. A comment
+at the end of an unterminated buffer can make the search read past that
+input.
+
+Keep the input extent in the parser and use bounded searches for newline
+and NUL. Preserve the full input length: the capped size used to
+allocate the output is not a bound on the input, which may contain more
+than 64KiB of comments. Leave the outer parsing limit unchanged.
+
+The issue was found by our static-analysis tool.
+
+Assisted-by: gpt 5
+Signed-off-by: Pengpeng Hou <hppiscas@163.com>
+Acked-by: Arend van Spriel <arend.vanspriel@broadcom.com>
+Link: https://patch.msgid.link/20260920034414.16948-1-hppiscas@163.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+Revert "nvme: do not reset controllers in NVME_CTRL_NEW state"
+
+This reverts commit c20bba234f3e1dcd81f7a2ec21ea7bf01a4cf35f.
+
+The standard transport drivers were okay with the patch, but the Apple
+driver needs a bit of work before it can handle the state transition
+requirement.
+
+Link: https://lore.kernel.org/linux-nvme/94912d46-381d-4988-800a-6ef3b595233f@cyberchaos.dev/
+Reported-by: Yureka Lilian <yureka@cyberchaos.dev>
+Signed-off-by: Keith Busch <kbusch@kernel.org>
+
+drm/xe: Fix stale pinned_link entry when fb-pin performs the final unpin
+
+xe_bo_pin_external() and xe_bo_unpin_external() maintain the bo's
+pinned_link list membership in xe->pinned.late.external, based on
+whether the current call is the outermost pin or the final unpin.
+However, the same external bo's pin_count can also be raised and
+lowered directly by __xe_pin_fb_vma()/__xe_unpin_fb_vma(), which pin
+the bo as a display scanout buffer without going through
+xe_bo_pin_external()/xe_bo_unpin_external() at all, and have no
+notion of, or ownership over, pinned_link.
+
+If a bo is pinned both externally (e.g. dma-buf export) and as an fb,
+and the external unpin happens first, xe_bo_unpin_external() correctly
+observes pin_count > 1 and leaves the bo on pinned_link. When the fb
+unpin later performs the true last unpin (pin_count 1 -> 0), it never
+touches pinned_link, leaving the bo linked on xe->pinned.late.external
+indefinitely. Once the bo is subsequently freed, this stale list entry
+points into freed memory, corrupting the list and risking a
+use-after-free the next time the list is walked or spliced.
+
+The backup object pin/unpin sites in xe_bo_notifier_prepare_pinned()/
+xe_bo_notifier_unprepare_pinned() have the same bypass characteristic,
+though they never add their bo to a pinned list, so are not affected
+by this particular list-corruption issue.
+
+Move the pinned_link removal into xe_bo_account_unpin(), which already
+runs on every unpin path (kernel, external, framebuffer, backup
+object) right before the true 1 -> 0 pin_count transition. Since
+list_del_init() only operates on the node itself, this removal is
+list-agnostic and safe to perform regardless of which list (external
+or kernel_bo_present) the bo happens to be linked on, or which code
+path is performing the final unpin. Drop the now-redundant explicit
+list_del_init() calls in xe_bo_unpin_external() and xe_bo_unpin().
+
+v2:
+- New patch
+
+v3:
+- Rebased on changes to previous patch.
+
+Fixes: 44e694958b95 ("drm/xe/display: Implement display support")
+Cc: Maarten Lankhorst <maarten.lankhorst@linux.intel.com>
+Cc: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Cc: intel-xe@lists.freedesktop.org
+Cc: <stable@vger.kernel.org> # v6.8+
+Reviewed-by: Matthew Auld <matthew.auld@intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Assisted-by: LLM
+Signed-off-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Link: https://patch.msgid.link/20261002100830.12297-3-thomas.hellstrom@linux.intel.com
+
+wifi: brcmfmac: cfg80211: Report port_authorized for 4-way HS offload
+
+Since commit 416386060 ("Mark authorization completed on driver
+indication during 4-way HS offload") [0] wpa_supplicant expects
+NL80211_CMD_PORT_AUTHORIZED to complete the authentication when the
+driver supports 4-way handshake offload.
+This was apparently never tested with the upstream brcmfmac driver as it
+does not report this. This broke authentication on Apple silicon devices
+(BRCM4378, BRMC4387, BRMC4388) and other devices when wpa_supplicant
+2.11 was released [1]. This was initially dealt with by reverting the
+commit in Fedora [2] and other Linux distributions.
+Instead of carrying the revert over to wpa_supplicant 2.12 add the
+expected NL80211_CMD_PORT_AUTHORIZED when the connection is established.
+
+The "Fixes:" tag is not fully accurate as this has only became an issue
+after userspace changes years after the change. Since the change is
+expected to be required in all active stable branches for wpa_supplicant
+2.11 / 2.12 compatibility it is helpful even though
+BRCMF_PROFILE_FWSUP_SAE did not exists then.
+
+Link: https://github.com/zephyrproject-rtos/hostap/commit/41638606054a09867fe3f9a2b5523aa4678cbfa5 [0]
+Link: https://lists.infradead.org/pipermail/hostap/2024-August/042893.html [1]
+Link: https://bugzilla.redhat.com/show_bug.cgi?id=2302577 [2]
+Link: https://lore.kernel.org/linux-wireless/20260911065656.1269623-5-Jason.Huang2@infineon.com/ [3]
+Cc: stable@vger.kernel.org
+Fixes: b8a64f0e96c2 ("brcmfmac: support 4-way handshake offloading for WPA/WPA2-PSK")
+Signed-off-by: Janne Grunau <j@jannau.net>
+Reviewed-by: Neal Gompa <neal@gompa.dev>
+Acked-by: Arend van Spriel <arend.vanspriel@broadcom.com>
+Link: https://patch.msgid.link/20260915-brcmfmac-4way-handshake-offload-authenticated-event-v2-1-fbb9cc7ac177@jannau.net
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+drm/xe: Fix shrinker accounting double-subtraction on nested external pins
+
+xe_bo_pin_external() and xe_bo_unpin_external() support nested pins,
+since the underlying ttm_bo_pin()/ttm_bo_unpin() maintain a pin_count
+refcount rather than a boolean. However, the shrinker accounting calls
+xe_ttm_tt_account_subtract() and xe_ttm_tt_account_add() are invoked
+unconditionally on every pin_external()/unpin_external() call, instead
+of only on the transition into and out of the pinned state.
+
+An external BO (dma-buf) can be pinned more than once while already
+pinned, for example when it has multiple attachments/importers, each
+independently calling xe_bo_pin_external(). Each such nested pin
+subtracts the BO's pages from the shrinker's accounting again, even
+though the BO's pages were already removed from consideration by the
+first pin. Symmetrically, each nested unpin adds them back again
+before the BO is actually unpinned. This desynchronizes the
+shrinker's page and object counts from reality, and since they are
+declared as signed long but interpreted as unsigned long in
+xe_shrinker_count(), the underflow can turn into an enormous
+shrinkable/purgeable page count, causing the shrinker to be invoked
+excessively under memory pressure.
+
+Guard the accounting calls with the same pin-count transition checks
+already used to guard the pinned_link list maintenance, so accounting
+is only updated on the outermost pin and the final unpin.
+
+While centralizing this logic into xe_bo_account_pin()/
+xe_bo_account_unpin(), also close a second, related accounting gap
+affecting imported dma-bufs. For an imported bo's ttm_tt, xe's
+ttm_tt_populate hook (xe_ttm_tt_populate()) early-returns without
+calling xe_ttm_tt_account_add(), since TTM_TT_FLAG_EXTERNAL is set
+without TTM_TT_FLAG_EXTERNAL_MAPPABLE. However, TTM core's
+ttm_tt_populate() wrapper unconditionally marks the tt as populated
+on driver-hook success, so ttm_tt_is_populated() still reports true
+for it. xe_bo_account_pin()/xe_bo_account_unpin() trusted
+ttm_tt_is_populated() as a proxy for "these pages are accounted for
+by the shrinker", and would subtract/add pages for such a tt that
+were never added in the first place, again underflowing the
+shrinker's counts. This is reachable today via xe_bo_pin_external(),
+and would have become newly reachable via the fb-pin path once this
+patch routes __xe_pin_fb_vma() through xe_bo_pin_account() below, so
+fix it here rather than in a later patch, to avoid a commit in this
+series that introduces the regression before fixing it. Skip the
+accounting for imported bos, using the same EXTERNAL &&
+!EXTERNAL_MAPPABLE test xe_ttm_tt_populate()/xe_ttm_tt_unpopulate()
+use to decide whether to act, via a new xe_ttm_bo_is_imported()
+helper (hoisted up from its only prior use site).
+
+v2:
+- Fix the critical issue caught by Sashiko AI review: the pin-count
+  transition check introduced here was still bypassed by the fb-pin
+  path (__xe_pin_fb_vma()/__xe_unpin_fb_vma()), which could leave a
+  stale pinned_link entry and a permanent shrinker accounting leak
+  when the fb-unpin performed the true last unpin. Addressed in a
+  separate follow-up patch in this series rather than folded in here,
+  since it is a distinct bug with its own Fixes: tag.
+- Drop the unneeded local "last_unpin" variable in
+  xe_bo_unpin_external(), restoring the original inline
+  bo->ttm.pin_count == 1 check; it was a no-op rename not used by any
+  of the new accounting helpers, and was going to be deleted again by
+  the follow-up patch anyway.
+
+v3:
+- Exclude imported dma-bufs from the pin/unpin shrinker accounting,
+  fixing another underflow caught by Sashiko AI review.
+- Add a short comment on the backup-object pin site noting it's
+  already populated/accounted at pin time, addressing (as a
+  false-positive clarification, no code fix needed) a separate
+  Medium-severity accounting-leak concern also caught by Sashiko AI
+  review.
+
+Fixes: 00c8efc3180f ("drm/xe: Add a shrinker for xe bos")
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Cc: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Cc: intel-xe@lists.freedesktop.org
+Cc: <stable@vger.kernel.org> # v6.15+
+Reviewed-by: Matthew Auld <matthew.auld@intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Assisted-by: LLM
+Signed-off-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Link: https://patch.msgid.link/20261002100830.12297-2-thomas.hellstrom@linux.intel.com
+
+wifi: brcmfmac: allow ISO3166 fallback for BCM4350
+
+BCM4350 devices using brcmfmac on x86/PCIe may have no platform-provided
+country code map. In that case brcmf_translate_country_code() falls back to
+ISO3166 codes only for chips accepted by
+brmcf_use_iso3166_ccode_fallback().
+
+BCM4350 is currently missing from that list, despite the adjacent BCM4345
+and BCM4356 being present. Add BCM4350 so these devices can use the ISO3166
+country code with revision 0.
+
+Signed-off-by: Vinícius Ramon Fontanela <vfontanela@gmail.com>
+Acked-by: Arend van Spriel <arend.vanspriel@broadcom.com>
+Link: https://patch.msgid.link/20260915174300.28363-1-vfontanela@gmail.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: brcmfmac: Improve D3 substate entering timeout handling
+
+Some firmwares (e.g. BCM43752) do not service the D3_INFORM mailbox
+handshake when idle, so the D3 ACK never arrives. If WoWL is not armed
+the device is going to be powered off during system suspend and
+re-probed on resume anyway (brcmf_pcie_pm_leave_D3() handles that), so
+the missing ACK is harmless and must not abort the whole system suspend.
+When WoWL is active the device has to stay powered with its state
+preserved, so keep treating the timeout as fatal.
+
+Signed-off-by: Sebastian Reichel <sebastian.reichel@collabora.com>
+Acked-by: Arend van Spriel <arend.vanspriel@broadcom.com>
+Link: https://patch.msgid.link/20260915-brcmfmac-bcm43752-suspend-fix-v2-1-1bd84914998b@collabora.com
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+wifi: cfg80211: allow zero HE OBSS PD offsets
+
+IEEE Std 802.11 permits the OBSS PD offset fields in the Spatial Reuse
+Parameter Set element to have a value of zero. (IEEE Std 802.11-2024,
+26.10.2.4)
+
+The standard specifies the offsets as unsigned values added to -82 dBm,
+with field presence signalled independently. The valid offset range is
+therefore 0..20.
+
+nl80211 currently rejects zero for all three HE OBSS PD offset
+attributes during nested netlink policy validation, before the values
+reach cfg80211 or the driver. Allow zero while retaining the upper bound
+and the existing minimum/maximum relationship validation.
+
+Fixes: 796e90f42b7e ("cfg80211: add support for parsing OBBS_PD attributes")
+Signed-off-by: Dominic White <github@singe.za.net>
+Link: https://patch.msgid.link/20260903081804.96532-1-github@singe.za.net
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+
+ASoC: codecs: rk3308: add support for codec revision B
+
+The RK3308 codec driver detects codec revision B (chip ID 0x3308),
+but currently rejects it during probe. Revision B needs an additional
+DAC output VCM charge and depop sequence using DAC_ANA_CON14 and
+DAC_ANA_CON15.
+
+Model the shared revision-B DAC output VCM as a playback-only DAPM
+supply used by both HPOUT and LINEOUT. Charge the reference while both
+CON15 channels are connected to VCM, then establish DC_FROM_INTERNAL as
+the playback baseline. LINEOUT events switch each enabled channel to
+LINEOUT_FROM_INTERNAL after its output driver is enabled and return it
+to DC_FROM_INTERNAL after disable. When the last analogue output powers
+down, return both channels to VCM and disable the shared reference.
+
+All new register writes are conditional on codec revision B.
+Capture-only streams do not traverse the new supply, so they do not
+touch DAC_ANA_CON14 or DAC_ANA_CON15. Revisions A and C gain no
+additional MMIO writes.
+
+For HPOUT-only playback, keep CON15 at DC_FROM_INTERNAL, matching the
+newer Rockchip 6.1 downstream driver. Physical HPOUT validation is still
+needed.
+
+Tested on a DFRobot UNIHIKER M10 V1.2 with codec revision B.
+Revision-B probe, the board MICBIAS1 route, and physical onboard
+microphone capture passed. A short capture-startup transient is also
+present with the Rockchip vendor driver unless a longer wait is added,
+so it is not treated as a regression and no generic 250 ms mute delay is
+added here. Capture-only isolation from DAC_ANA_CON14/15 and playback
+PCM, DAPM, and LINEOUT register endpoints were verified with the
+preceding clean LINEOUT-only candidate. The shared-output revision is
+compile-tested only. Physical LINEOUT and HPOUT audio were not tested
+because suitable hardware endpoints were unavailable.
+
+Signed-off-by: Mizuno Miotsuki <founder@crepuse.com>
+Link: https://patch.msgid.link/20260918125711.94361-2-founder@crepuse.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+ASoC: codecs: es8375: use devm_clk_get_optional() for mclk
+
+es8375_read_device_properities() gets "mclk" with devm_clk_get() and
+then tests the result for NULL to print "assuming static mclk". A
+missing clock makes devm_clk_get() return -ENOENT, so the probe fails
+before that test can match.
+
+The binding does not require clocks, its example has none, and
+everest,mclk-src lets the codec run from SCLK instead of MCLK. Use
+devm_clk_get_optional(), as es8311, es8316, es8323, es8326 and es8389
+do for the same clock.
+
+Found with an experimental clang warning about NULL tests on functions
+that return error pointers. Tested only in QEMU with i2c-stub in place
+of the codec, not on real hardware.
+
+Fixes: de2b3119f9f7 ("ASoC: codecs: add support for ES8375")
+Assisted-by: LLM
+Signed-off-by: Karl Mehltretter <kmehltretter@gmail.com>
+Link: https://patch.msgid.link/20261003190738.77564-1-kmehltretter@gmail.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+
+zloop: zero out only the unread tail of short reads
+
+zloop_complete_rq() handles a short read from a zone's backing file by
+zero-filling every bio in the request. This is correct when the entire
+request is beyond the written part of the zone. When a read request
+straddles the boundary between written and unwritten data, read_iter()
+returns a partial byte count and zloop then zeroes the whole request
+even for the partially read area with valid data.
+
+Such an unexpected zero data read was observed with fio test script
+t/zbd/test-zbd-support and its test case 69, failing with "bad magic
+header 0".
+
+Avoid the unexpected zero data read by zeroing out only the unread tail
+part. When read data size cmd->ret is smaller than the request size,
+call the new helper function zloop_fill_zero_rq() that walks through
+each bio_vec and fills zeros from the specified start offset.
+
+Fixes: eb0570c7df23 ("block: new zoned loop block device driver")
+Reviewed-by: Damien Le Moal <dlemoal@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Shin'ichiro Kawasaki <shinichiro.kawasaki@wdc.com>
+Link: https://patch.msgid.link/20260916065657.62724-1-shinichiro.kawasaki@opensource.wdc.com
+Signed-off-by: Jens Axboe <axboe@kernel.dk>
+
+xfs: calculate end_fsb later in xfs_zoned_fill_srcmap
+
+xfs_trim_extent doesn't need the updated end_fsb as it already is
+limited by the smap range.  Move the end_fsb calculation later to
+prepare additional reasons that could reduce the smap range.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: factor out a xfs_zoned_fill_srcmap helper
+
+The code filling the srcmap in xfs_zoned_buffered_write_iomap_begin isn't
+terribly complicated, but fairly deeply indented and will become a bit
+more complex soon.  Factor it into a helper and add some comments.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split xfs_end_ioend_write
+
+Split out a separate helper for the zoned I/O completions as the code
+flow is pretty different already and will become even more so soon.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: lift setting the NOFS context to xfs_end_io
+
+No point in clearing and restoring it for every processed bio.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: use bdev_rw_virt in xfs_verify_media
+
+Use bdev_rw_virt for reading data from disk.  This simply uses an
+on-stack bio and bio_vec and removes the need to allocate an bio and
+reset it for each iteration.  Because bdev_rw_virt returns a negative
+errno, pass that on to xfs_verify_media_error to avoid a double
+conversion.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: cleanup xfs_verify_media_error
+
+Move all the reporting logic into xfs_verify_report_losses, and pass the
+enum xfs_device instead of the group type to it.  This keeps all the
+reporting related conditions and translation confined to one place.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: add a xfs_rtblock_payload helper
+
+Add a helper to calculate the rtblock payload start with or without the
+self-describing metadata header.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: factor out a xfs_rtfile_initialize_buf helper
+
+Share the code to initialize the header and buf ops for rtfile blocks
+into a single helper.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: centralize setting of buf_ops/buf_type/magic for rtblocks
+
+Add two tables for the buf_ops and buf_type, and derive the magic from
+the buf_ops to make have a single source of truth for the different RT
+block variants.  This cleans up the existing code and makes adding another
+type of block/file easier.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+media: i2c: add imx576 image sensor driver
+
+Add a v4l2 subdevice driver for the Sony imx576 sensor.
+
+The Sony IMX576 image sensor with an active
+array size of 5760 x 4312
+
+The following features are supported:
+- Manual exposure an gain control support
+- vblank/hblank control support
+- Supported resolution: 5760 x 4312 30fps (SRGGB10)
+
+Signed-off-by: Himanshu Bhavani <himanshu.bhavani@siliconsignals.io>
+[Sakari Ailus: Accommodate struct v4l2_subdev_client_info introduction.]
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: Add imx576 sensor
+
+Add bindings for Sony IMX576 sensor
+
+Signed-off-by: Hardevsinh Palaniya <hardevsinh.palaniya@siliconsignals.io>
+Signed-off-by: Himanshu Bhavani <himanshu.bhavani@siliconsignals.io>
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+thunderbolt: Do not RPM complete unrelated subtrees on unplug
+
+When a Thunderbolt device is unplugged, that switch and every switch
+subsequent to it on the bus device list is `complete()`d, not just its
+child devices. In the case of multiple domains, it may cause, eg, an
+attempt to `complete()` the uninitialized domain 1 root switch RPM
+completion on unplug of a switch from domain 0 (though ordering is not
+guaranteed numerically sorted).
+
+I initially noticed this issue on a Dell XPS9720 when the system would
+seem to sporadically not wake after unplugging a Thunderbolt dock. I
+tried multiple kernel versions including v7.2.7 and v7.3-rc4 to see if
+that resolved the issue, but the issue persisted. Eventually I found
+that I could consistently generate a kernel Oops reporting a page fault
+at 0xffff_ffff_ffff_fff8 on unplug from one side of the laptop and went
+bug hunting. I became suspicious of the `bus_for_each_dev()` walk that I
+ultimately ended up changing. To confirm this issue, I did an eBPF trace
+of `bus_for_each_dev()`, `complete_rpm()`, and `complete()` while
+unplugging in a variety of situations and found that an unplug from
+domain 0 tries to `complete_rpm()` domain 1's switch, whose RPM
+completion is not initialized and thus is holding a null wait-list
+pointer, triggering the page fault.
+
+Here are the key sections of that eBPF trace. Note that HEAD denotes the
+completion's own wait-list HEAD:
+
+```
+RESCAN_ENTER domain=0
+
+COMPLETE rescan_domain=0 target=0-1 target_domain=0
+         route=0x1 parent=0-0 unplugged=1
+COMPLETION done=0 head=HEAD next=HEAD prev=HEAD
+
+BUS_WALK domain=0 start=0-1 callback=complete_rpm
+CALLBACK_ENTER rescan_domain=0 dev=1-0 parent=domain1 is_switch=1
+
+COMPLETE rescan_domain=0 target=1-0 target_domain=1
+         route=0x0 parent=domain1 unplugged=0
+COMPLETION done=0 head=HEAD next=0 prev=0
+
+        complete+5
+        complete_rpm+43
+        bus_for_each_dev+133
+        icm_free_unplugged_children+250
+        icm_rescan_work+42
+```
+
+This patch gates the `complete()` on an additional condition - that the
+Thunderbolt domain matches the domain of the device that was unplugged.
+
+I only have a single system with multiple Thunderbolt domains - the Dell
+XPS9720. I am consistently able to reproduce the Oops on that system.
+Since running with this patch, I have not seen the Oops reoccur. I have
+also tested it on a Thinkpad X1-Gen12, and that system boots and runs
+well with it, but it only has a single Thunderbolt domain, so it does
+not exercise the multi-domain failure case.
+
+Fixes: 4f7c2e0d8765 ("thunderbolt: Make sure device runtime resume completes before taking domain lock")
+Cc: stable@vger.kernel.org
+Signed-off-by: Jonathan Gopel <jgopel@gmail.com>
+Signed-off-by: Mika Westerberg <mika.westerberg@linux.intel.com>
+
+fs: close files from the highest descriptor down
+
+close_files(), __range_close() and close_cloexec_files() walk the
+descriptor table from the lowest descriptor up. They used to call
+filp_close(), which left the final __fput() to task work. task work is a
+LIFO list, so the releases ran after the walk had finished and in the
+opposite direction, highest descriptor first.
+
+This dumb ordering is relevant for a bunch of broken but long-standing
+cases. It matters whenever the ->flush() or ->release() of one file
+waits for something that only the release of another file of the same
+table provides. Then one of the two orders deadlocks and the other one
+doesn't:
+
+    exit, fd 3 is one end of a pipe    peer
+    -------------------------------    ----
+                                       splice(socket -> pipe)
+                                         pipe_lock()
+                                         waits for data or EOF
+    close_files()
+      fd 3: pipe_release()
+        mutex_lock(&pipe->mutex)         held by the peer
+      fd 5: the socket, not reached      would be the peer's EOF
+
+Programs create the thing that guards or wakes another thing first.
+Hence, it gets the lower descriptor which is the layout that breaks:
+
+(1) a tap device released before the AF_LLC socket that holds a
+    reference to it
+(2) an unlinked fsdax file evicted before the pipe that holds its
+    vmspliced pages
+(3) an overlayfs directory whose release queues up behind an unlink that
+    waits for a splice into the same directory
+
+The exiting task is unkillable in all of them. All of that crap can
+obviously also become a bug if you reorder the file descriptors.
+
+Continue walking all three tables from the highest descriptor down. That
+restores the order the deferred puts had. ->flush() moves with the
+release. So it now runs highest descriptor first as well.
+
+None of this fixes the underlying defects. For every one of these pairs
+the mirrored layout deadlocked before and deadlocks
+again now:
+
+(1') splice() holding pipe->mutex across unbounded socket and tty I/O
+(2') AF_LLC keeping a netdev reference without a NETDEV_UNREGISTER handler
+(3') uninterruptible wait in dax_break_layout_final()
+(4') ovl_splice_write() sleeping under the inode lock
+
+It all predates the synchronous close and each should really get fixed.
+
+Reported-by: Chris Mason <mason@kernel.org>
+Link: https://patch.msgid.link/20260921-work-coredump-fixes-v3-17-8e4adb1619e6@kernel.org
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+coredump: factor out coredump_wait_inactive()
+
+Factor out a new coredump_wait_inactive() helper that
+COREDUMP_CLOSE_FILES can consume in a bit.
+
+No functional changes.
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-13-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+exit: hang up the tty before closing the files
+
+do_exit() closes the task's files in exit_files() and hangs up the
+controlling tty of a session leader in disassociate_ctty(1) after
+that. Since commit d99d38540bf0 ("fs: make close_files() synchronous")
+the final __fput() of every file runs inside exit_files(). So when the
+session leader holds the last open of its tty the tty is released
+before disassociate_ctty() runs. tty_release() clears signal->tty for
+the whole session in session_clear_tty() once the count drops to zero
+and sends no signal doing so. disassociate_ctty(1) then finds neither a
+tty nor a tty_old_pgrp and does nothing. The foreground process group
+loses its SIGHUP:
+
+    do_exit()
+      exit_files()
+        close_files()
+          tty_release()             tty->count == 0
+            session_clear_tty()     signal->tty = NULL, no signal
+      disassociate_ctty(1)
+        get_current_tty()           NULL
+        signal->tty_old_pgrp        NULL, nothing sent
+
+That only affects real ttys. For a pty the master's open keeps the
+slave's count above zero. And it only affects a foreground job that
+holds no descriptor to the tty anymore while its session leader exits.
+Everything else is unchanged. The DTR drop on the last close happens in
+tty_port_shutdown() regardless, stopped jobs get their SIGHUP from
+kill_orphaned_pgrp() and signal->tty is cleared either way.
+
+Before that commit the final __fput() ran from exit_task_work() which
+comes after disassociate_ctty(). That order isn't old. Until v3.14
+exit_task_work() came right after exit_files() and before v3.6 fput()
+was synchronous, so the tty was always released first. Commit
+c39df5fa37b0 ("exit: call disassociate_ctty() before
+exit_task_namespaces()") moved disassociate_ctty() up to fix a pppd
+crash and in front of exit_task_work() as a side effect. The hangup in
+this case has worked since then and that's eleven years of userspace
+being able to rely on it.
+
+Hang the tty up before closing the files. This is the ordinary hangup
+with the file still open: __tty_hangup() swaps in hung_up_tty_fops and
+tty_release() runs from the close afterwards as it does when a modem
+drops the line. disassociate_ctty() stays in front of
+exit_task_namespaces() which the pppd fix needs.
+
+Reported-by: Chris Mason <mason@kernel.org>
+Link: https://patch.msgid.link/20260921-work-coredump-fixes-v3-8-8e4adb1619e6@kernel.org
+Acked-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fork: release the files of a failed fork after sched_cancel_fork()
+
+Reorder copy_process() cleanup so sched_fork() taking scx_fork_rwsem
+scx_pre_fork() is safe and isn't held around exiting files. Right now, a
+fork that fails while another thread closed the bpf link fd will
+deadlock against its own read side. It also blocks every fork on the
+system:
+
+    copy_process()                  holds scx_fork_rwsem for read
+      exit_files()
+        close_files()
+          filp_close_sync()
+            bpf_scx_unreg()
+              kthread_flush_work()  waits for the disable work
+                scx_root_disable()
+                  percpu_down_write(&scx_fork_rwsem)
+
+Simply release the child's files after sched_cancel_fork() dropped the
+lock. The task starts out as a copy of its parent so p->files points to
+the parent's table until copy_files() replaces it. exit_files() must not
+run for a fork that failed before that. Clear p->files up front so
+exit_files() is a no-op for those and make copy_files() set it
+explicitly for CLONE_FILES.
+
+Reported-by: Chris Mason <mason@kernel.org>
+Link: https://patch.msgid.link/20260921-work-coredump-fixes-v3-7-8e4adb1619e6@kernel.org
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+coredump: replace the startup completion with a thread count
+
+coredump_wait() sets core_state->nr_threads to the number of tasks
+killed and waits for the last thread to enter coredump_task_exit() to
+signal completion. Let's just wait on the count directly. The exiting
+tasks can use atomic_dec_and_wake_up() and the dumping task sleeps in
+wait_var_event_state().
+
+The dumping task must remain freezable since commit f5d39b020809
+("freezer,sched: Rewrite core freezer logic"). So keep the wait
+TASK_UNINTERRUPTIBLE|TASK_FREEZABLE.
+
+Drop the completion and rename nr_threads to threads_remaining.
+
+No functional changes.
+
+Suggested-by: NeilBrown <neilb@ownmail.net>
+Link: https://lore.kernel.org/178899497961.207413.10554121774377911612@noble.neil.brown.name
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-12-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+sched: add wait_var_event_state()
+
+All wait_var_event() sleep in a fixed task state. For coredumps we need
+a variant that takes the state from the caller the way
+wait_event_state() does. This allows us to continue sleeping with
+TASK_FREEZABLE. That's certainly also a useful addition for other places.
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-11-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+coredump: drop core_state->dumper
+
+The core_state->dumper field isn't used anymore. Only its ->next pointer
+is. The current task is always the dumping thread and the ->task pointer
+is never read. Replace it with a plain pointer to the list of parked
+threads.
+
+Historically, core_state->dumper was used. Its ->task pointer was read.
+by fill_note_info() started at &core_state->dumper to ensure that the
+dumping thread came first in the ELF thread notes. That changed in
+commit 4b0e21d64253 ("[elf][regset] simplify thread list handling in
+fill_note_info()"). The first iteration was taken out of the loop. So
+it's been unused ever since.
+
+No functional changes.
+
+Suggested-by: NeilBrown <neilb@ownmail.net>
+Link: https://lore.kernel.org/178900159210.207413.8292125177519817528@noble.neil.brown.name
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-10-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fs: make close_cloexec_files() synchronous
+
+Punting file closing to task work during exec slows down exec
+significantly when its done with a bunch of file descriptors. We can
+do this in-band instead. Flush already runs synchronous. Jann moved
+close-on-exec in e780259b54e6 ("exec: do_close_on_exec() before taking
+exec_update_lock") outside of exec_update_lock.
+
+The only lock that's still held now is cred_guard_mutex. It's deprecated
+and has five takers
+
+(1) exec
+(2) ptrace_attach()
+(3) seccomp() with SECCOMP_FILTER_FLAG_TSYNC
+(4) writes to /proc/<pid>/attr/*
+(5) lsm_set_self_attr()
+
+Four of them take the task's own cred_guard_mutex. When
+close_cloexec_files() runs, de_thread() ensured that the calling task is
+the only one alive in its thread-group. That leaves ptrace() waiting on
+cred_guard_mutex of the tracee going through exec. exec already sleeps
+under cred_guard_mutex in de_thread() when it reads binary and
+interpreter. So while we add wait-time to an attaching ptracer no new
+lock dependency is added. vfork() als waits but that's a dup_fd() copy
+of the fdtable and rarely holds the last reference. If that's an issue
+we can always change that later.
+
+Link: https://lore.kernel.org/CAGudoHEsGP1P+sAWaw_tbh1NesJhSeww8869uzmaqtgk8F43=Q@mail.gmail.com
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-9-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fs: rename do_close_on_exec() to close_cloexec_files()
+
+Rename the helper and align it with close_files().
+
+No functional changes.
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-8-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fs: make close_range() synchronous
+
+__range_close() closes through filp_close() so every file the caller
+held the last reference to is punted to task work. That costs one
+cmpxchg per file plus a list entry for any later task_work_cancel() to
+search under ->pi_lock. close_range(2) exists to close many descriptors
+in one go fast. So convert it to the same synchronous treatment as
+close(2) and close_files().
+
+Flush and put each file inline while ->file_lock is dropped.
+close_range(2) now behaves like close(2).
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-7-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fs: make close_files() synchronous
+
+When the last reference to a descriptor table is dropped close_files()
+closes every file but punts the actual work to task work. For an exiting
+task that task work only runs in exit_task_work().
+
+Before commit 4a9d4b024a31 ("switch fput to task_work_add") fput() was
+synchronous everywhere and exit released its files in exit_files().
+
+The deferral made fput() safe from any context. And exit_files()
+offloaded to task work as a side-effect. And that has downsides.
+
+Oleg and Neil noticed that some time ago. A task that exits with a big
+descriptor table ends up queueing a very large number of files on task
+work. That leaves a list for any later task_work_cancel() to search
+under ->pi_lock and costs a lot of atomics too.
+
+Let close_files() close right away. Flush and put each file inline the
+way close(2) does. The final __fput() runs during the table walk now
+instead of from task_work_run() in exit_task_work(). One difference is
+the order: task work ran the final __fput()s in reverse and now they run
+in table order.
+
+Every put of a dying table is synchronous now:
+
+- exit_files()
+- copy_process()
+- close_range(CLOSE_RANGE_UNSHARE)
+- unshare(2)
+- exec
+
+Kernel threads don't own a file descriptor table and exec already splats
+were they to exec. kthreadd and every kthread share init_files and
+init_task pins that forever.
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-6-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fs: add filp_close_sync()
+
+Currently close() already does a synchronous release of the last
+reference since the task is about to return to userspace and the
+deferral through task work buys nothing. Add a filp_close_sync() helper.
+We'll use that in the next patches.
+
+No functional changes.
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-5-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fs: remove unshare_files()
+
+exec is the only caller left since commit 433967cab51e ("coredump: stop
+unsharing the file descriptor table"). All it does is call unshare_fd()
+with CLONE_FILES and install the copy. Kill the pointless helper and
+open-code it.
+
+No functional changes.
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-4-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fs: move unshare_fd() to fs/file.c
+
+Move unshare_fd() where the rest of the descriptor table lifecycle
+helpers live.
+
+No functional changes.
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-3-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fs: add switch_files_struct()
+
+Add switch_files_struct() to install another table on a task. It
+consumes the reference to the new table and puts the old one. Convert
+every place that switches a descriptor table except unshare_files().
+
+No functional changes.
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-2-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+coredump: stop unsharing the file descriptor table
+
+We currently unshare the file descriptor table before we write the
+coredump. The only code that ever looked at the file descriptor table
+was the cell spufs coredump support. It walked all file descriptors to
+find the spufs contexts it would have to dump as extra elf notes.
+
+Now that we killed spufs coredumping stop doing that and update the
+comments referencing spufs as they ave become stale.
+
+Link: https://patch.msgid.link/20260826-work-spufs-coredump-v1-2-579e72a7ab66@kernel.org
+Acked-by: Arnd Bergmann <arnd@arndb.de>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+fs: don't open-code file_close_fd() in close_fd()
+
+close_fd() takes the lock, calls file_close_fd_locked() and drops the
+lock, which is exactly what file_close_fd() does. Use it.
+
+No functional changes.
+
+Link: https://patch.msgid.link/20260910-work-coredump-unlock-self-v4-1-a5c1800dc930@kernel.org
+Reviewed-by: NeilBrown <neil@brown.name>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+powerpc: remove coredump support
+
+A task that dumps open spufs context adds a bunch of extra elf notes
+describing the SPU state. It is the only reason do_coredump() unshares
+the file descriptor table. We could make this conditional on spufs but
+eh.
+
+Nothing can consume those notes anymore. gdb dropped Cell Broadband
+Engine debugging in 9.1 and binutils removed it in 2.34. That's about 6
+years ago. So no program can actually read an SPU note out of a core
+file and probably never did in recent history.
+
+Note that the IBM Cell blades that shipped the Cell processor were
+removed in commit 05bf59fbeef3 ("powerpc/cell: Remove support for IBM
+Cell Blades"). The PlayStation 3 is the only platform left and nothing
+there produces or reads these notes.
+
+So remove it.
+
+Link: https://patch.msgid.link/20260826-work-spufs-coredump-v1-1-579e72a7ab66@kernel.org
+Acked-by: Arnd Bergmann <arnd@arndb.de>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+selftests/core: test CLOSE_RANGE_CLOEXEC_ONLY
+
+Cover closing what is marked:
+
+- close-on-exec descriptors in the range go, the ones outside stay, and
+  a range above the table closes nothing
+
+- with CLOSE_RANGE_EXCEPT it is the other way around, and the kept ones
+  keep their flag, for a window in the middle, at the top and at the
+  bottom
+
+- descriptors without close-on-exec are never touched, in or out of the
+  range
+
+- a range that cannot hold an open descriptor keeps nothing, one that
+  covers everything keeps everything, in place and in a clone
+
+- the unshare form leaves the table it was cloned from alone, with and
+  without CLOSE_RANGE_EXCEPT
+
+- the unshare form keeps the descriptors without the flag that sit in
+  the range it drops from, and hands the dropped slots out again
+
+- a kept range above the last descriptor without close-on-exec still
+  comes back, so the clone is sized off the range too
+
+Also check that asking for CLOSE_RANGE_CLOEXEC at the same time is
+refused, whatever else is asked for, and that the bounds are still
+checked.
+
+The extra cases came out of the same walk with the close-on-exec mask
+on top: a marked and an unmarked descriptor on each side of every window
+position, and the size of the clone when only unmarked ones are left in
+the range it drops from.
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-10-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+file: add CLOSE_RANGE_CLOEXEC_ONLY
+
+CLOSE_RANGE_CLOEXEC marks a range close-on-exec. Nothing happens to
+these fds unless an exec happens. Add CLOSE_RANGE_CLOEXEC_ONLY which
+closes the close-on-exec file descriptors in the range.
+
+When combined with CLOSE_RANGE_EXCEPT it names the close-on-exec file
+descriptors that are supposed to survive. Every close-on-exec fd outside
+of the range is closed. File descriptors without that flag are left
+alone. Whatever the caller deliberately passes down, stdio, LISTEN_FDS,
+an inherited pipe, remains where it is.
+
+The handful of close-on-exec descriptors the caller still needs for the
+exec such as the executable, an error pipe, sit in a specific range.
+That is what a task between clone(CLONE_FILES) and execve() actually
+wants:
+
+	clone(CLONE_FILES | CLONE_VM | CLONE_VFORK)
+	child: close_range(lo, hi, CLOSE_RANGE_UNSHARE |
+				   CLOSE_RANGE_CLOEXEC_ONLY |
+				   CLOSE_RANGE_EXCEPT)
+	child: rearrange descriptors in the now private table
+	child: execve()
+
+Between the clone and the close_range() the child holds no reference of
+its own on any file because copy_files() only bumps the fdtable
+refcount. So a close() in the parent takes effect immediately. The
+unshare also never takes a reference on the fds it leaves behind either.
+
+The range is expressed in the parent's numbering. So a caller that
+cannot name the file descriptors it keeps contiguously picks a range
+wide enough to cover them, unshares, and tidies up with a second
+close_range() on the table it now owns alone. That one is cheap. To keep
+nothing, name a range that cannot hold an open descriptor, e.g.
+close_range(~0U, ~0U, ...).
+
+CLOSE_RANGE_CLOEXEC and CLOSE_RANGE_CLOEXEC_ONLY are mutually exclusive.
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-9-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+file: let dup_fd() drop only close-on-exec descriptors
+
+Add FD_RANGE_CLOEXEC_ONLY. When set dup_fd() leaves everything behind
+except for fds that are close-on-exec. Without FD_RANGE_EXCEPT the
+clone loses the close-on-exec descriptors in the range. With it the
+clone keeps the range and loses the close-on-exec descriptors everywhere
+else. Descriptors without the flag are carried over either way.
+
+Nothing passes the flag yet.
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-8-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+selftests/core: test CLOSE_RANGE_EXCEPT
+
+Cover the inverted range:
+
+- with plain close the window stays and everything outside of it goes,
+  stdio included
+
+- a window at the top, one that cannot hold a descriptor and one of a
+  single descriptor keep just what they name, and so does the unshare
+  form on a table that is not shared
+
+- with CLOSE_RANGE_CLOEXEC everything outside of the window is marked
+  and the window is not, in place and in a clone, for a
+  window in the middle, at the bottom, at the top and above the table
+
+- with CLOSE_RANGE_UNSHARE the table the child cloned from is untouched,
+  a window near the top of the table comes back whole, one at the bottom
+  keeps stdio, one that cannot hold a descriptor keeps nothing, and the
+  slots left behind are handed out again from the bottom
+
+- the bounds are checked before the range is turned around
+
+The extra cases came out of walking the window positions that
+__range_close(), __range_cloexec() and dup_fd() tell apart: at the
+bottom, in the middle, at the top, above the table, a single descriptor
+and none, on a shared and on a private table.
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-7-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+file: add CLOSE_RANGE_EXCEPT
+
+close_range() operates on [fd, max_fd]. Add CLOSE_RANGE_EXCEPT. This new
+flag instructs it to operate on all file descriptors outside of the
+range instead.
+
+Without any other flags that means it closes everything except the file
+descriptors in the specified range. Together with CLOSE_RANGE_CLOEXEC it
+marks every file descriptor except the ones in the range as
+close-on-exec. With CLOSE_RANGE_UNSHARE dup_fd() never takes a reference
+on what is dropped.
+
+A task between clone(CLONE_FILES | CLONE_VM | CLONE_VFORK) and execve()
+that has the descriptors for the child in one window can shed the rest
+of the shared table in one call:
+
+	close_range(lo, hi, CLOSE_RANGE_UNSHARE | CLOSE_RANGE_EXCEPT)
+
+Nothing outside of the window is referenced by the child at any point.
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-6-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+close_range: turn the flags into an enum
+
+Turn the close_range() flags into an enum. Makes debugging a lot easier.
+
+No functional changes.
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-5-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+file: let dup_fd() drop everything outside of the range
+
+Add FD_RANGE_EXCEPT. It turns the meaning of range around. Instead of
+indicating that the descriptors in the range are the ones that are left
+out of the copy they indicate the range that makes it into the copy. All
+other files are left behind. The clone only has to reach the last open
+descriptor inside the range.
+
+Nothing passes the flag yet.
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-4-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+file: rename dup_fd()'s punch_hole to range
+
+dup_fd() will be taught what to do with the range that was passed to it.
+It won't always be dropped. Rename it to a plain "range" from
+"punch_hole". close_range() keeps a pointer named drop for the one case
+it has today.
+
+No functional changes.
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-3-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+selftests/core: test the hole CLOSE_RANGE_UNSHARE leaves behind
+
+Cover a range in the middle of a full word:
+
+- the descriptors in it are gone from the clone and the ones around it
+  are still there
+
+- the slots are handed out again, the word is not left marked full
+
+- the table the child cloned from is untouched
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-2-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+file: let dup_fd() leave the punched hole behind
+
+close_range(CLOSE_RANGE_UNSHARE) passed the range it is about to close
+to dup_fd() so the clone is done without that range. This only works
+when the last open descriptor falls into the range. A range in the
+middle of the table is copied like everything else. That's wasteful.
+
+Don't copy them. Descriptors in a skipped range stay open in the source
+fdtable. They are never copied into the new table and no reference is
+taken on them. Figuring out the size of the table follows the same rule.
+That drops the special-case it has now.
+
+This also means we stop calling ->flush() on fds from a table they
+were never part of. With the range at the top of the table that was
+already mostly the case.
+
+Link: https://patch.msgid.link/20260921-work-file-close_range_except-v1-1-c20d0b49270d@kernel.org
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner (Amutable) <brauner@kernel.org>
+
+Revert "docs: landlock: fix ENOMSG condition in create_ruleset kernel-doc"
+
+This reverts commit 2ef355c4e68648b9ba77d39c1b0129d06c0c18a2.
+
+This issue was fixed independently by commit dfec62ac8b246 ("landlock:
+Enforce namespace use restrictions"); I should never have really applied
+this one in the first place.
+
+Signed-off-by: Jonathan Corbet <corbet@lwn.net>
+
+media: i2c: maxim-serdes: add MAX9296A driver
+
+Add a new MAX9296A driver that also supports MAX96714, MAX96714F,
+MAX96714R, MAX96716A and MAX96792A.
+
+Integrate it with the common Deserializer framework, while keeping
+compatibility with existing usecases, avoiding code duplication, and
+also enabling more features across all chips.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: i2c: remove MAX96714 driver
+
+Remove the MAX96714 driver. Its functionality has been moved to the
+MAX9296A driver which makes use of the Maxim GMSL2/3 serializer
+framework.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Reviewed-by: Julien Massot <julien.massot@collabora.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: i2c: maxim-serdes: add MAX96724 driver
+
+Add a new MAX96724 driver that also supports MAX96712, MAX96724F
+and MAX96724R.
+
+Integrate it with the common deserializer framework, while keeping
+compatibility with existing usecases, avoiding code duplication, and
+also enabling more features across all chips.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Tested-by: Niklas Söderlund <niklas.soderlund+renesas@ragnatech.se>
+Tested-by: Cory Keitz <ckeitz@amazon.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+staging: media: remove MAX96712 driver
+
+Remove the staging MAX96712 driver.
+Its functionality has been moved to the MAX96724 driver which makes use
+of the Maxim GMSL2/3 deserializer framework.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Niklas Söderlund <niklas.soderlund+renesas@ragnatech.se>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+arm64: defconfig: disable deprecated MAX96712 driver
+
+The staging MAX96712 driver will be removed as its functionality has
+been moved to the MAX96724 driver which makes use of the Maxim
+GMSL2/3 deserializer framework.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: i2c: maxim-serdes: add MAX96717 driver
+
+Add a new MAX96717 driver that also supports MAX9295A, MAX96717F and
+MAX96793.
+
+Integrate it with the common serializer framework, while keeping
+compatibility with existing usecases, avoiding code duplication, and
+also enabling more features across all chips.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+[Sakari Ailus: Put OF dependent pinconf callbacks behind #ifdefs.]
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: i2c: remove MAX96717 driver
+
+Remove the MAX96717 driver. Its functionality has been moved to a new
+MAX96717 driver which makes use of the Maxim GMSL2/3 serializer
+framework.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Reviewed-by: Julien Massot <julien.massot@collabora.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: i2c: add Maxim GMSL2/3 deserializer framework
+
+These drivers are meant to be used as a common framework for Maxim
+GMSL2/3 deserializer.
+
+This framework enables support for the following new features across
+all the chips:
+ * Full Streams API support
+ * .get_frame_desc()
+ * .get_mbus_config()
+ * I2C ATR
+ * automatic GMSL link version negotiation
+ * automatic stream id selection
+ * automatic VC remapping
+ * automatic pixel mode / tunnel mode selection
+ * automatic double mode selection / data padding
+ * logging of internal state and chip status registers via .log_status()
+ * PHY modes
+ * serializer pinctrl
+ * TPG
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: i2c: add Maxim GMSL2/3 serializer framework
+
+These drivers are meant to be used as a common framework for Maxim
+GMSL2/3 serializers.
+
+This framework enables support for the following new features across
+all the chips:
+ * Full Streams API support
+ * .get_frame_desc()
+ * I2C ATR
+ * automatic GMSL link version negotiation
+ * automatic stream id selection
+ * automatic VC remapping
+ * automatic pixel mode / tunnel mode selection
+ * automatic double mode selection / data padding
+ * logging of internal state and chip status registers via .log_status()
+ * PHY modes
+ * serializer pinctrl
+ * TPG
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: i2c: add Maxim GMSL2/3 serializer and deserializer framework
+
+These drivers are meant to be used as a common framework for Maxim
+GMSL2/3 serializers and deserializers.
+
+This framework enables support for the following new features across
+all the chips:
+ * Full Streams API support
+ * .get_frame_desc()
+ * .get_mbus_config()
+ * I2C ATR
+ * automatic GMSL link version negotiation
+ * automatic stream id selection
+ * automatic VC remapping
+ * automatic pixel mode / tunnel mode selection
+ * automatic double mode selection / data padding
+ * logging of internal state and chip status registers via .log_status()
+ * PHY modes
+ * serializer pinctrl
+ * TPG
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+i2c: atr: serialize attach/detach against bus transfers
+
+The attach_addr() and detach_addr() callbacks may need to reconfigure
+the remote side of the bus. Maxim GMSL deserializers, for example,
+disable all links but one to reach a serializer at its default address,
+since all serializers power up at the same address.
+
+Transfers on other channels of the same ATR can run concurrently with
+these callbacks and fail with -EIO while the links are disabled.
+
+Take the ATR bus lock around both callbacks, before alias_pairs_lock.
+i2c_atr_replace_mapping_by_addr() already calls them under this lock,
+so ATR drivers see no new constraint.
+
+Suggested-by: Quentin Freimanis <quentin@q-lab.dev>
+Signed-off-by: Dumitru Ceclan <dumitru.ceclan@analog.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: add MAX9296A, MAX96716A, MAX96792A
+
+The MAX9296A deserializer converts single or dual serial inputs to MIPI
+CSI-2 outputs. The GMSL2 links operate at a fixed rate of 3Gbps or 6Gbps
+in the forward direction and 187.5Mbps in the reverse direction.
+In GMSL1 mode, each serial link can be paired with 3.12Gbps or 1.5Gbps
+GMSL1 serializers or operate up to 4.5Gbps with GMSL2 serializers with
+GMSL1 backward compatibility. The MAX9296A supports mixed GMSL2 and
+GMSL1 links. The serial inputs operate independently, allowing videos
+with different timings and resolutions to be received on each input.
+
+MAX96716A supports both tunnel and pixel mode.
+MAX96792A supports both tunnel and pixel mode, and has two GMSL3 links.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96714: add support for MAX96714R
+
+MAX96714R is a lower capability variant of the MAX96714 which only
+supports a fixed rate of 3Gbps in the forward direction.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Reviewed-by: Julien Massot <julien.massot@collabora.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96712: add control-channel-port property
+
+Add maxim,control-channel-port property to allow platforms choose which
+control-channel port MAX96724 exposes to the upstream I2C host.
+
+Suggested-by: Vivekananda Dayananda <vivekana@amd.com>
+Signed-off-by: Dumitru Ceclan <dumitru.ceclan@analog.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96712: add support for MAX96724F/R
+
+MAX96724F/MAX96724R are a lower capability variant of the MAX96724 which
+only support a fixed rate of 3Gbps in the forward direction.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Reviewed-by: Niklas Söderlund <niklas.soderlund+renesas@ragnatech.se>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96712: add support for POC supplies
+
+The GMSL links can carry power to the serializer when using coaxial
+cables.
+
+Document this capability.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Reviewed-by: Niklas Söderlund <niklas.soderlund+renesas@ragnatech.se>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Reviewed-by: Rob Herring (Arm) <robh@kernel.org>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96712: add support for I2C ATR
+
+MAX96712 and MAX96724 have more than one GMSL2 link, and each link is
+capable of connecting to a separate serializer. If these serializers
+have the same CFG pins configuration, they will also have the same I2C
+address, causing conflicts unless the deserializer changes the address
+of the connected serializers.
+
+The MAX96712 and MAX96724 support changing the I2C address of the
+connected serializers.
+
+Document this capability.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Reviewed-by: Rob Herring (Arm) <robh@kernel.org>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96712: use pattern properties for ports
+
+The MAX96712 and MAX96724 support up to 4 separate PHYs, depending on
+the selected PHY configuration. Use patternProperties to document this.
+
+The input ports are all the same, use patternProperties for them.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Reviewed-by: Niklas Söderlund <niklas.soderlund+renesas@ragnatech.se>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Reviewed-by: Rob Herring (Arm) <robh@kernel.org>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96717: add support for MAX96793
+
+MAX96793 is a newer variant of the MAX96717 which also supports GMSL3
+links.
+
+Document this compatibility.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Reviewed-by: Julien Massot <julien.massot@collabora.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96717: add support for MAX9295A
+
+MAX9295A is an older variant of the MAX96717 which does not support
+tunnel mode.
+
+Document the compatibility.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Reviewed-by: Julien Massot <julien.massot@collabora.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96717: add support for pinctrl/pinconf
+
+MAX96717 is capable of configuring various pin properties.
+
+Add pinctrl/pinconf properties to support this usecase.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Reviewed-by: Rob Herring (Arm) <robh@kernel.org>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+dt-bindings: media: i2c: max96717: add support for I2C ATR
+
+MAX96717 is capable of address translation for the connected I2C slaves.
+
+Add support for I2C ATR while keeping I2C gate for compatibility to
+support this usecase.
+
+Signed-off-by: Cosmin Tanislav <demonsingur@gmail.com>
+Acked-by: Rob Herring (Arm) <robh@kernel.org>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Reviewed-by: Rob Herring (Arm) <robh@kernel.org>
+Reviewed-by: Julien Massot <julien.massot@collabora.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+media: mc: Add INTERNAL pad flag
+
+Internal sink pads will be used as routing endpoints in V4L2 [GS]_ROUTING
+IOCTLs, to indicate that the stream begins in the entity. Internal sink
+pads are pads that have both SINK and INTERNAL flags set.
+
+Also prevent creating links to pads that have been flagged as internal and
+initialising SOURCE pads with INTERNAL flag set.
+
+Reviewed-by: Tomi Valkeinen <tomi.valkeinen@ideasonboard.com>
+Reviewed-by: Laurent Pinchart <laurent.pinchart@ideasonboard.com>
+Tested-by: Martin Hecht <mhecht73@gmail.com>
+Reviewed-by: Mirela Rabulea <mirela.rabulea@nxp.com>
+Signed-off-by: Sakari Ailus <sakari.ailus@linux.intel.com>
+
+ALSA: usb-audio: add sample-rate quirk for Yamaha 01V96i
+
+The Yamaha 01V96i exposes its audio streaming interfaces as
+vendor-specific USB class 0xff and ships no class-specific endpoint
+descriptor.  parse_uac_endpoint_attributes() therefore returns no
+attributes for the device, and without UAC_EP_CS_ATTR_SAMPLE_RATE the
+driver never issues the SET_CUR sampling-frequency request the hardware
+needs to start its USB audio stream.  The playback and capture PCMs are
+reported as RUNNING and their pointers advance, but the mixer passes no
+audio in either direction.
+
+The vendor (Yamaha Steinberg) driver on Windows sends this request at
+startup; the generic driver does not.  Add the 01V96i to
+snd_usb_audioformat_attributes_quirk() to force the attribute on, so the
+stream is initialised the same way.
+
+Confirmed against a usbmon capture of the Windows vendor driver: SET_CUR
+CS_SAMPLING_FREQ_CONTROL to endpoints 0x07 and 0x86 is the only
+non-standard control transfer it issues that completes successfully.
+
+Verified on a mainline 7.2.9 kernel with a loopback test: playing a
+440 Hz tone on USB channels 1/2 and recording USB channels 9/10 returns
+the tone unchanged at 44100, 48000, 88200 and 96000 Hz.
+
+Tested-by: Justin Bacle <justin.bacle@gmail.com>
+Signed-off-by: Justin Bacle <justin.bacle@gmail.com>
+Link: https://patch.msgid.link/20261004192102.59312-1-justin.bacle@gmail.com
+Signed-off-by: Takashi Iwai <tiwai@suse.de>
+
+i2c: qcom-geni: release runtime PM reference when set_rate fails
+
+geni_i2c_xfer() takes a runtime-PM reference with pm_runtime_get_sync()
+and then returns directly if the set_rate() callback fails, leaking the
+reference and keeping the controller resumed for good. Route that error
+through the existing cleanup path, which drops the reference and resets
+the transfer state.
+
+Found by code review; compile-tested with arm64 defconfig plus ACPI and
+W=1.
+
+Fixes: 10e74f4c5046 ("i2c: qcom-geni: Enable I2C on SA8255p Qualcomm platforms")
+Assisted-by: LLM
+Signed-off-by: Rahul Pon <theflyingrahul@gmail.com>
+Signed-off-by: Andi Shyti <andi.shyti@kernel.org>
+Link: https://patch.msgid.link/20260930111641.1134-1-theflyingrahul@gmail.com
+
+firmware: arm_scmi: Skip requests for standard protocol devices
+
+The SCMI core creates devices for the standard protocol IDs during
+protocol enumeration, without waiting for an SCMI driver request.
+Recording a request for one of these devices also rejects a second
+driver registering the same protocol/name pair.
+
+When the first driver unregisters, unrequesting that pair destroys the
+core-created device. No other driver can be bound to it at that point,
+but removing it also removes the device that a later driver could bind
+to or use for module autoloading.
+
+Skip request tracking for standard devices. Keep request tracking and
+rollback for nonstandard devices unchanged.
+
+Reviewed-by: Hans de Goede <johannes.goede@oss.qualcomm.com>
+Tested-by: Peng Fan <peng.fan@nxp.com> #i.MX95 EVK
+Link: https://patch.msgid.link/20261005-scmi_bus_fixes-v3-2-d9bada32ed38@kernel.org
+Signed-off-by: Sudeep Holla <sudeep.holla@kernel.org>
+
+firmware: arm_scmi: Avoid protocol devices in exclusive raw mode
+
+Since standard protocol devices are created without a driver request,
+rejecting SCMI driver registration is no longer enough to prevent them
+from appearing when raw mode is enabled without coexistence.
+
+When raw-mode debugfs setup succeeds, scmi_probe() returns success
+before protocol enumeration, so it does not normally create those
+devices. That early return is not sufficient: scmi_device_create() is
+exported and can be called later.
+
+Skip protocol-device creation in exclusive raw mode, including named
+non-transport requests. Keep named transport devices so raw mode can
+still set up its channels. Share the raw-mode condition and transport
+name check with the existing bus paths.
+
+Cc: Hans de Goede <johannes.goede@oss.qualcomm.com>
+Fixes: aac4e67d6eb9 ("firmware: arm_scmi: Always create devices for standard protocols")
+Reviewed-by: Hans de Goede <johannes.goede@oss.qualcomm.com>
+Tested-by: Peng Fan <peng.fan@nxp.com> #i.MX95 EVK
+Link: https://patch.msgid.link/20261005-scmi_bus_fixes-v3-1-d9bada32ed38@kernel.org
+Signed-off-by: Sudeep Holla <sudeep.holla@kernel.org>
+
+xfs: make xfs_iomap_write_direct() report an error to xfs_trans_cancel
+
+I've been in the situation a few times where the transaction got
+cancelled by some reason. Most of time because bmapi_write failed and I
+start a guessing game trying to understand why.
+
+So if xfs_iomap_write_direct fails and it causes the transaction to be
+cancelled, send the error to xfs_trans_cancel so the error gets logged
+into the kernel log buffer.
+
+Signed-off-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: introduce xfs_trans_cancel_error()
+
+Once in a while it's useful to know exactly what kind of error caused a
+transaction to be cancelled. Currently xfs_trans_cancel() is unable to
+print out this information. So rename old xfs_trans_cancel to
+xfs_trans_cancel_error() which will accept an error code to be printed
+and add a new inline xfs_trans_cancel() to be used on places where an
+error number report is not explicitly needed (and also avoid dozens of
+file modifications to the new API).
+
+Signed-off-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: add xfs_error_report the ability to display an error code
+
+Users could opt to request an error code to be printed now.
+
+Signed-off-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: avoid cross-rtgroup reaping after a repair
+
+LOLLM notices that the extents stored in a xrtb_bitmap (aka xfs_rtblock
+bitmap) can span multiple rtgroups due to two circumstances.  The first
+is that the size of an rtgroup is an exact power of two, which means
+that rtgroups are adjacent in the segmented xfs_rtblock_t address space.
+This is fairly common to reduce the amount of multiplication and
+division needed to handle space on the rt volume.
+
+The second is that (unlike in the original rtgroups design), rtgroups do
+not have fixed-location metadata like AGs do, which means that there's
+nothing to force a break between rtgroups.
+
+Therefore, we must loop through the rtgroups in xreap_rtmeta_extent to
+avoid running off the end of an rtgroup while reaping.
+
+Cc: stable@vger.kernel.org # v6.14
+Fixes: fd97fe1112088c ("xfs: fix CoW forks for realtime files")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: actually lock the metafile reservation when adjusting after repair
+
+LOLLM reported that xrep_reset_metafile_resv performs unlocked loads
+and stores to the metadata file space reservation counters and thus can
+race with other threads.  Fix this by taking the lock.
+
+Cc: hch@lst.de
+Cc: stable@vger.kernel.org # v6.15
+Fixes: 1df8d75030b787 ("xfs: make metabtree reservations global")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: fix unnecessary dapos truncation in xchk_dir_walk
+
+LOLLM points out that the all the implementations of xchk_dirent_fn can
+handle a signed @dapos parameter, so the truncation here breaks the
+information captured in scrub tracepoints if the directory is very
+large.  I don't think it ever made sense to do the truncation for the
+VFS readdir code for programs that can handle 64-bit offsets, but commit
+15440319767942 has been around for 17 years without complaints so I'll
+leave that alone.
+
+Stumbled-over: 15440319767942 ("[XFS] truncate readdir offsets to signed 32 bit values")
+Cc: stable@vger.kernel.org # v6.4
+Fixes: 4c233b5c4f29df ("xfs: streamline the directory iteration code for scrub")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: improve dir block reporting when cross-referencing dirents to pptrs
+
+When we're scrubbing a directory, we could pass the file block number of
+the dirent that we're scanning to the parent pointer cross-referencing
+functions.  This improves the accuracy of the scrub tracing data if
+something goes wrong.  In practice this matters very little, but the
+next patch fixes a truncation bug that affects the same tracing, so I
+decided to clean everything up all at once.
+
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: actually report corrupt xattrs as XFAIL during cross-referencing
+
+Some LLM reports that xchk_dir_parent_pointer really ought to report
+xattr corruption errors as XFAIL (cross-referencing failed) when a
+directory scrub tries to find the parent pointer for a dirent name.
+Let's do that.
+
+Cc: stable@vger.kernel.org # v6.10
+Fixes: 61b3f0df5c2358 ("xfs: check dirents have parent pointers")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: fix buffer overflow in corrupt inline attr structure
+
+LOLLM noticed a buffer overrun if the xattr scrubber encounters a file
+with a shortform attr fork with sf->count > 0 but if_bytes ==
+sizeof(struct xfs_attr_sf_hdr).  Basically, we have enough data to have
+a header with a nonzero count, but no space for any of those shortform
+entries.  In this case, the xfs_attr_sf_nextentry() call will run off
+the end of if_data and blow up.
+
+Cc: stable@vger.kernel.org # v6.4
+Fixes: ae0506eba78fd1 ("xfs: check used space of shortform xattr structures")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: fix integer overflow problem when setting large free areas
+
+LOLLM points out that the min_t comparison in xrep_rtbitmap_mark_free
+operates on a 64-bit bitmap word offset quantity and a 32-bit
+words-per-block ratio.  Unfortunately, I should have done the comparison
+with the (64-bit) xrep_wordoff_t type, but used the 32-bit word count
+type.  Oops.
+
+Cc: stable@vger.kernel.org # v6.14
+Fixes: 8defee8dff2b20 ("xfs: online repair of realtime bitmaps for a realtime group")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: fix inode btree repair when a cluster is larger than a chunk
+
+LOLLM noticed that on filesystems where an inode cluster buffer is
+larger than an inode chunk, we can run through the loop body in
+xrep_ibt_process_cluster more than once, and the number of inodes that
+we pass to xrep_ibt_cluster_record is incorrectly large.  In this case
+we can run right off the end of the buffer.  Fix this by moving the
+nr_inodes computation inside the loop.
+
+Note that this is only likely to happen on filesystems with (say) 512b
+inodes and 64k fsblocks.
+
+Cc: stable@vger.kernel.org # v6.8
+Fixes: dbfbf3bdf639a2 ("xfs: repair inode btrees")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: reinitialize dquot block if non-first dquot can't load
+
+LOLLM noticed that the early exit logic in xrep_quota_block is defective
+because it only looks in the first ondisk dquot for corruption that
+would prevent dquots from loading.  We need to scan all the dquots in
+the block, not just the first one.
+
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: clear the symlink zapped flag if inline symlink is ok
+
+LOLLM noticed that we fail to clear the SYMLINK_ZAPPED flag if an inline
+symlink checks out ok, even after a repair.  Fix that.
+
+Cc: stable@vger.kernel.org # v6.8
+Fixes: d9041681dd2f53 ("xfs: set inode sick state flags when we zap either ondisk fork")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: mark cow extents bad if there's no rmap mapping for them
+
+LOLLM noticed that we fail to mark cow staging extents as bad if there's
+a cow staging extent but no rmap record for the cow staging event.
+Close this gap.
+
+Cc: stable@vger.kernel.org # v6.8
+Fixes: dbbdbd0086320a ("xfs: repair problems in CoW forks")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: compute the correct fdblocks/frextents for repair when they're negative
+
+LOLLM observed that if either fdblocks or frextents are negative, we'll
+set the CORRUPT flag and exit immediately.  This doesn't work for a
+repair because we still have to walk the filesystem metadata to compute
+the correct summary counters so that we can install the new values.
+Currently we just write zeroes into the summary counters, which isn't
+right.
+
+Cc: stable@vger.kernel.org # v6.9
+Fixes: 4ed080cd7cb077 ("xfs: repair summary counters")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+MAINTAINERS: Add ASPEED USB3 PHY driver
+
+Add maintainer entry for ASPEED USB3 PHY driver.
+
+Reviewed-by: Manivannan Sadhasivam <manivannan.sadhasivam@oss.qualcomm.com>
+Signed-off-by: Ryan Chen <ryan_chen@aspeedtech.com>
+Link: https://patch.msgid.link/20260916-upstream_usb3phy-v4-3-812e76037d01@aspeedtech.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+phy: aspeed: Add AST2700 USB3.2 PHY driver
+
+Add a driver for the USB3.2 PHY on the Aspeed AST2700, which is paired
+with the DWC3 controller.
+
+The PHY draws its configuration from an internal SRAM in both of the
+available modes, so the driver must wait for PHY3S00_INIT_DONE before
+selecting one. PHY3S00_SRAM_BYPASS selects the default design
+configuration and PHY3S00_SRAM_EXT_LOAD the ROM code configuration; the
+driver uses the latter.
+
+Signed-off-by: Ryan Chen <ryan_chen@aspeedtech.com>
+Reviewed-by: Manivannan Sadhasivam <manivannan.sadhasivam@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260916-upstream_usb3phy-v4-2-812e76037d01@aspeedtech.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dt-bindings: phy: aspeed: Document AST2700 USB3.2 PHY
+
+Document AST2700 USB3.2 PHY. This IP is connected between
+USB3 controller and PHY module.
+
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Acked-by: Manivannan Sadhasivam <manivannan.sadhasivam@oss.qualcomm.com>
+Signed-off-by: Ryan Chen <ryan_chen@aspeedtech.com>
+Link: https://patch.msgid.link/20260916-upstream_usb3phy-v4-1-812e76037d01@aspeedtech.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+phy: rockchip: phy-rockchip-inno-csidphy: add support for rk3576 variant
+
+The two RK3576 MIPI CSI-2 DPHYs can be supported using the existing
+phy-rockchip-inno-csidphy driver, but they need their own driver data:
+as on RK3588 the GRF control bits live in a dedicated CSI-DPHY GRF at
+offset 0x0, while each PHY instance only has an APB reset line, as on
+RK3568.
+
+Signed-off-by: Amin Gattout <amin.gattout@gmail.com>
+Reviewed-by: Bryan O'Donoghue <bryan.odonoghue@linaro.org>
+Reviewed-by: Michael Riesch <michael.riesch@collabora.com>
+Link: https://patch.msgid.link/20260915-rk3576-dphy-v2-3-b56e68b54b8c@gmail.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dt-bindings: phy: rockchip-inno-csi-dphy: add rk3576 variant
+
+The Rockchip RK3576 features two MIPI CSI-2 DPHYs compatible with this
+binding. Unlike the RK3588 variant, each PHY instance only has an APB
+reset line, so add the new compatible to the single-reset group as
+well.
+
+No fallback compatible is used because the RK3576 DPHYs match neither
+existing variant: their control bits sit in a dedicated CSI-DPHY GRF as
+on RK3588 (rather than in the shared VI GRF used on RK3568), while only
+a single APB reset is wired up, as on RK3568. Falling back to
+"rockchip,rk3588-csi-dphy" would make the driver request a second,
+non-existent reset, and falling back to "rockchip,rk3568-csi-dphy"
+would make it write to the wrong GRF offsets, so dedicated match data
+is required.
+
+Acked-by: Conor Dooley <conor.dooley@microchip.com>
+Signed-off-by: Amin Gattout <amin.gattout@gmail.com>
+Reviewed-by: Bryan O'Donoghue <bryan.odonoghue@linaro.org>
+Reviewed-by: Michael Riesch <michael.riesch@collabora.com>
+Link: https://patch.msgid.link/20260915-rk3576-dphy-v2-2-b56e68b54b8c@gmail.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+xfs: flush multiple device caches in parallel in xlog_write_iclog
+
+When xlog_write_iclog needs to flush the cache for more than one devices,
+the current implementations does this sequentially, which adds up the
+flush latency for all devices.  Switch to kicking off all cache flushes
+in parallel so that only the longest latency bounds the time of the log
+I/O.  This removes the REQ_PREFLUSH optimization for the log device,
+but as that flag is never passed on to the device and just very slightly
+reduce the latency by queueing the following write from a lower-level
+context it is trivially shadowed by the latency improvements of the
+parallel flush commands.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: optimize cache flushing for CIL commits on multi-device file systems
+
+While the flush before writing a start record needs to cover data on the
+data and possibly RT devices, the flush before writing the commit record
+iclog only needs to ensure previous iclogs are stable on disk.
+
+Split out a new XLOG_ICL_NEED_FLUSH_LOG flag out of XLOG_ICL_NEED_FLUSH
+to signal that only the log device needs to be flushed.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: clean up xfs_fsync_flush_log a bit
+
+The log_flushed parameter still fits on the previous line, so move it up.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+phy: mediatek: Add support for PCI-Express Gen4 S-PHY
+
+Add support for the PCI-Express Gen4 S-PHY found in the latest
+MediaTek SoCs, including MT6991, MT8196, MT8894 and variants.
+
+Signed-off-by: AngeloGioacchino Del Regno <angelogioacchino.delregno@collabora.com>
+Link: https://patch.msgid.link/20260915101022.23852-3-angelogioacchino.delregno@collabora.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dt-bindings: phy: Document MT8196 MediaTek PCI-Express Gen4 S-PHY
+
+This adds bindings for the PCI-Express Gen4 S-PHY found in newer
+MediaTek SoCs, such as MT8196 and its variants.
+
+In the current "revision 3", depending on the specific port, this
+S-PHY supports up to two lanes of PCI-Express Gen 4 and both EP
+and RC modes.
+It is not clear whether revisions/versions earlier than 3 have
+ever been shipped in any other MediaTek SoC.
+
+Acked-by: Manivannan Sadhasivam <manivannan.sadhasivam@oss.qualcomm.com>
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: AngeloGioacchino Del Regno <angelogioacchino.delregno@collabora.com>
+Link: https://patch.msgid.link/20260915101022.23852-2-angelogioacchino.delregno@collabora.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+phy: tegra: Add Tegra264 MPHY driver
+
+Add a driver for the MIPI M-PHY found on NVIDIA Tegra264 SoCs. The
+M-PHY has two lanes, each with a transmit and a receive direction,
+exposed as four PHYs to the UFS host controller.
+
+Co-developed-by: Thierry Reding <treding@nvidia.com>
+Signed-off-by: Thierry Reding <treding@nvidia.com>
+Signed-off-by: Kartik Rajput <kkartik@nvidia.com>
+Link: https://patch.msgid.link/20260909-tegra264-mphy-v1-2-ce61a80dc065@nvidia.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+dt-bindings: phy: Add nvidia,tegra264-mphy
+
+Add binding for the MIPI M-PHY on NVIDIA Tegra264 SoCs. The M-PHY is
+a hardware block with two lanes, l0 and l1, used by the Tegra264 UFS
+host controller.
+
+Signed-off-by: Kartik Rajput <kkartik@nvidia.com>
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260909-tegra264-mphy-v1-1-ce61a80dc065@nvidia.com
+Signed-off-by: Vinod Koul <vkoul@kernel.org>
+
+kunit/stackinit: Clean up XFAIL under instrumentation
+
+Commit 8530ea3c9b97 ("Kbuild: remove structleak gcc plugin") dropped
+the stackinit GCC plugins, so there is no longer a gradient of test
+coverage. Collapse the now identical USER_PASS, BYREF_PASS, STRONG_PASS
+into a single INSTRUMENTED_PASS definition.
+
+Signed-off-by: Kees Cook <kees@kernel.org>
+
+kunit/stackinit: Cover declarations bypassed by goto and switch
+
+Under -ftrivial-auto-var-init= the initialization is emitted where a
+variable is declared. A switch dispatch that reaches a case label below
+the declaration, or a goto that jumps past it, never reaches that point,
+so the variable was left uninitialized.
+
+Commit 9cf016e6b49b ("lib: test_stackinit.c: XFAIL switch variable init
+tests") marked test_switch_1_none and test_switch_2_none as expected
+failures, noting the test should be retained "so that we can evaluate
+compiler fixes". Clang 24 emits the initialization on the jumps that
+bypass the declaration, so make the expectation depend on the compiler
+version instead of failing unconditionally.
+
+Add test_goto_none as well. The existing cases only cover a declaration
+sitting between a switch and its first case label, while the compiler
+change covers plain goto too.
+
+GCC continues to initialize only at the declaration, and reports as much
+with -Wtrivial-auto-var-init, so it keeps the expected-failure path.
+
+Link: https://github.com/llvm/llvm-project/pull/181937
+Link: https://github.com/KSPP/linux/issues/125
+Link: https://llvm.org/pr44916
+Assisted-by: LLM
+Signed-off-by: Justin Stitt <justinstitt@google.com>
+Link: https://patch.msgid.link/20261002-kspp-125-v1-1-91286a454fda@google.com
+Signed-off-by: Kees Cook <kees@kernel.org>
+
+fsverity: RCU-delay the freeing of struct fsverity_info
+
+__fsverity_get_info() calls rhashtable_lookup_fast(), which just uses
+rcu_read_lock() and doesn't directly synchronize with
+fsverity_remove_info().
+
+For the same inode this isn't a problem: its fsverity_info is removed
+only at inode eviction time or upon failure to enable verity, when the
+inode no longer needs its fsverity_info and it will no longer be
+accessed via that inode.
+
+However, this is broken and can cause a use-after-free for concurrent
+__fsverity_get_info() for *different* inodes.  Those rely on following
+fsverity_info::rhash_head in the rhashtable under rcu_read_lock() only.
+They also use fsverity_info::inode to do the key comparison.
+
+Fix this by RCU-delaying the freeing of 'struct fsverity_info' after
+it's been removed from the rhashtable.
+
+Fixes: f77f281b6118 ("fsverity: use a hashtable to find the fsverity_info")
+Cc: stable@vger.kernel.org
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Sandeep Dhavale <dhavale@google.com>
+Link: https://patch.msgid.link/20261001171349.81454-1-ebiggers@kernel.org
+Signed-off-by: Eric Biggers <ebiggers@kernel.org>
+
+MAINTAINERS: Add stackinit KUnit test to HARDENING
+
+Noticed while preparing a patch to lib/tests/stackinit_kunit.c: the file
+is not listed in MAINTAINERS, so get_maintainer.pl does not suggest Kees
+or linux-hardening for changes to it, only the catch-all list.
+
+before:
+  $ ./scripts/get_maintainer.pl -f lib/tests/stackinit_kunit.c
+  linux-kernel@vger.kernel.org (open list)
+
+after:
+  $ ./scripts/get_maintainer.pl -f lib/tests/stackinit_kunit.c
+  Kees Cook <kees@kernel.org> (maintainer:KERNEL HARDENING
+  "Gustavo A. R. Silva" <gustavoars@kernel.org> (reviewer:KERNEL HARDENING
+  linux-hardening@vger.kernel.org (open list:KERNEL HARDENING
+  linux-kernel@vger.kernel.org (open list)
+
+Signed-off-by: Justin Stitt <justinstitt@google.com>
+Reviewed-by: Nick Desaulniers <ndesaulniers@google.com>
+Link: https://patch.msgid.link/20261002-maintainers-stackinit-v1-1-27112a221527@google.com
+Signed-off-by: Kees Cook <kees@kernel.org>
+
+s390/fs3270: Return -ENOTTY for unknown ioctls in fs3270_ioctl()
+
+fs3270_ioctl() initializes rc to 0 and its cmd switch has no default
+branch, so an unrecognized ioctl command returns success without doing
+anything. Follow the ioctl convention and reject unknown commands with
+-ENOTTY.
+
+[hca@linux.ibm.com: shortened commit description]
+
+Signed-off-by: Shirong Zhao <shxzhaosr@163.com>
+Reviewed-by: Heiko Carstens <hca@linux.ibm.com>
+Signed-off-by: Heiko Carstens <hca@linux.ibm.com>
+
+s390/zcrypt: Fix and improve zcrypt reply message verification checks
+
+Add or improve checks related to buffer sizes and reply sizes to the
+handling of replies from the crypto cards for CCA, EP11 (AP message
+type 6) and ICA (AP type 50) messages. The verification code related
+to reply field length was not designed well and thus firmware
+deficiencies could lead to unexpected behavior in the zcrypt device
+driver. Thus improve the code to more closely inspect especially
+length fields at message replies.
+
+Add length validation before accessing reply message structures in
+zcrypt_msgtype6_receive(), zcrypt_msgtype6_receive_ep11(), and
+zcrypt_msgtype50_receive() to prevent out-of-bounds reads and
+potential kernel memory disclosure.
+
+Also rework these three functions to validate reply lengths more
+carefully before copying data back into the request buffer. Use size_t
+for length calculations, reject inconsistent reply sizes, and add
+defensive handling for short invalid replies. For XCRB replies,
+validate both reply segments and derive the effective message length
+from the covered range instead of trusting only the second segment.
+
+Additionally improve some of the later invoked evaluation functions
+which further check the payload. Add comments about length assumptions
+and for the type50 processing rework the payload processing completely
+with removing a misplaced BUG_ON().
+
+Fixes: 5e55a488c87a ("s390/zcrypt: Separate msgtype implementation from card modules.")
+Signed-off-by: Harald Freudenberger <freude@linux.ibm.com>
+Cc: stable@vger.kernel.org
+Reviewed-by: Holger Dengler <dengler@linux.ibm.com>
+Signed-off-by: Heiko Carstens <hca@linux.ibm.com>
+
+s390/vmcp: Initialize full session info to zero
+
+The cma_alloc bit as well as the response can contain old data.
+cma_release will not free the kmalloced memory in that case and
+the response code might leak kernel stack data to CAP_SYS_ADMIN
+users.
+
+Cc: stable@vger.kernel.org
+Signed-off-by: Christian Borntraeger <borntraeger@linux.ibm.com>
+Reviewed-by: Heiko Carstens <hca@linux.ibm.com>
+Signed-off-by: Heiko Carstens <hca@linux.ibm.com>
+
+s390/configs: Enable NVMe-oF RDMA and TCP in defconfig
+
+NVMe-oF with RDMA and TCP transports is enabled in distributions both in
+host and target mode. Enable it for defconfigs as well to align them
+with distributions and simplify testing. As part of this also enable
+NVMe native multipath support which is also enabled in distributions and
+required for I/O policy support.
+
+Signed-off-by: Niklas Schnelle <schnelle@linux.ibm.com>
+Reviewed-by: Halil Pasic <pasic@linux.ibm.com>
+Signed-off-by: Heiko Carstens <hca@linux.ibm.com>
+
+xfs: move xfs_sync_sb_buf() out of libxfs into xfs_ioctl.c
+
+xfs_sync_sb_buf() dereferences mp->m_sb_bp and mp->m_rtsb_bp, which
+only exist in the kernel's struct xfs_mount, not in xfsprogs' libxfs.
+Keeping it in libxfs is a porting hazard.
+
+Its only caller, xfs_ioc_setlabel(), is kernel-only, so move it there
+and make it static.
+
+Fixes: c1351fb48eee ("xfs: don't hold buffer locks across sync transaction commit in xfs_sync_sb_buf")
+Suggested-by: Darrick J. Wong <djwong@kernel.org>
+Suggested-by: Christoph Hellwig <hch@infradead.org>
+Signed-off-by: Yun Zhou <yun.zhou@windriver.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: share the AG refcount btree with the rt refcount btree
+
+The AG refcount btree and the realtime refcount btree have several
+identical key and record ops. Share these to eliminate copied code.
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: share the AG rmap btree with the rt rmap btree
+
+The AG rmap btree and the realtime rmap btree have several identical
+key and record ops. Share these to eliminate copied code.
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_verify_fileext()
+
+(Follows from last patch)
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_verify_fileoff()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_verify_dablk()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_calc_default_atomic_ioend_reservation()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_rtrmap_broot_space_calc()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_rtrefcount_broot_space()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_rtrefcount_broot_space_calc()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused tp argument from xfs_rmap_update_hook()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_parent_finish()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_inobt_rec_check_count()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp argument from xfs_exchmaps_check_forks()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused mp and ops arguments from xfbtree_rec_bytes()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused rsvd argument from xfs_bmap_add_attrfork()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove unused args argument from xfs_attr_node_lookup()
+
+Signed-off-by: Eric Sandeen <sandeen@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove an extra cast in xfs_file_compat_ioctl
+
+The ioctl argument is already available as an unsigned long in the
+p variable, so use that directly instead of casting back from p, which
+has the same value but was casted to a void pointer before.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handlers for XFS_IOC_*_BY_HANDLE_32
+
+Split out helpers for XFS_IOC_*_BY_HANDLE_32 to keep the stack variables
+out of xfs_file_compat_ioctl and to clean up the main compat ioctl
+handler flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handlers for XFS_IOC_SWAPEXT_32
+
+Split out a helper for XFS_IOC_SWAPEXT_32 to keep the stack variables out
+of xfs_file_compat_ioctl and to clean up the main compat ioctl handler
+flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: cleanup XFS_IOC_GETVERSION_32 handling
+
+Move the cmd assignment into the function call, fix a spelling error in
+the comment and move the comment next to the call.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handlers for XFS_IOC_FSGROWFS_*_32
+
+Split out helpers for XFS_IOC_FSGROWFS_*_32 to keep the stack variables
+out of xfs_file_compat_ioctl and to clean up the main compat ioctl
+handler flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handler for XFS_IOC_FREE_EOFBLOCKS
+
+Split out a helper for XFS_IOC_FREE_EOFBLOCKS to keep the stack variables
+out of xfs_file_ioctl and to clean up the main ioctl handler flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handler for XFS_IOC_ERROR_INJECTION
+
+Split out a helper for XFS_IOC_ERROR_INJECTION to keep the stack
+variables out of xfs_file_ioctl and to clean up the main ioctl handler
+flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handler for XFS_IOC_GOINGDOWN
+
+Split out a helper for XFS_IOC_GOINGDOWN to keep the stack variables out
+of xfs_file_ioctl and to clean up the main ioctl handler flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handlers for XFS_IOC_FSGROWFS*
+
+Split out helpers for XFS_IOC_FSGROWFS* to keep the stack variables out
+of xfs_file_ioctl and to clean up the main ioctl handler flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handler for XFS_IOC_SWAPEXT
+
+Split out a helper for XFS_IOC_SWAPEXT to keep the stack variables out of
+xfs_file_ioctl and to clean up the main ioctl handler flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handlers for XFS_IOC_.*HANDLE
+
+Split out helpers for XFS_IOC_.*HANDLE to keep the stack variables out of
+xfs_file_ioctl and to clean up the main ioctl handler flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: split out the handler for XFS_IOC_DIOINFO
+
+Split out a helper for XFS_IOC_DIOINFO to keep the stack variables out of
+xfs_file_ioctl and to clean up the main ioctl handler flow.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: rename xfs_ioctl_getset_resblocks to xfs_ioc_getset_resblocks
+
+Match the naming scheme of most other ioctl handlers.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: rename xfs_ioctl_fs_counts to xfs_ioc_fs_counts
+
+Match the naming scheme of most other ioctl handlers.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: rename xfs_ioc_swapext to xfs_swapext
+
+The usual convention is that the ioc_ prefix is used for direct ioctl
+handlers that take a user pointer.  The current xfs_ioc_swapext does not
+fit that pattern, so rename it.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: remove an outdated comment above xfs_file_ioctl
+
+The return code sign flipping at the method boundary is long gone in XFS,
+so remove this comment documenting an exception from it.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: "Darrick J. Wong" <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: convert all !XFS_RT stubs to inline functions
+
+Avoid random compiler warnings about unused variables when CONFIG_XFS_RT
+is not set.
+
+Signed-off-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: prevent close() from hanging on frozen filesystems
+
+When a file is closed, xfs_file_release() attempts to trim speculative
+post-EOF blocks. This requires allocating a transaction, which blocks
+indefinitely if the filesystem is frozen.
+
+Fix the hang by wrapping the preallocation cleanup block with
+sb_start_write_trylock() and xfs_ilock_nowait() to bypass the trim
+best-effort when the filesystem is frozen or locking fails.
+
+Suggested-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Aditya Prakash Srivastava <aditya.ansh182@gmail.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Darrick J. Wong <djwong@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfarray: warn against sorting arrays with identical elements
+
+LOLLM complains about a potential underflow here if xfarray_qsort_push
+is called with lo==0.  However, this isn't possible in most cases
+because filesystem metadata records cannot be identical.
+
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: simply the free space btree repair code
+
+Now that the xfarray always knows how many valid records there are
+stored inside of it, get rid of the shadow variable.
+
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: don't allow sorting sparse arrays
+
+Now that we've reduced the functionality of xfarray_unset, let's add a
+new safeguard: no sorting of xfarrays with sparse holes in them.  It's
+not clear what that even means, and nobody actually does this, so we're
+really just eliminating subtle logic bombs.
+
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfarray: don't allow users to unset in the middle of an array
+
+Now that we've merged online repair and removed some clunky parts of the
+original online checking code, the only user of xfarray_unset is the
+free space btree repair code, and it only needs to be able to remove
+records from the end of the array.  Let's remove all the code that
+handles "unset" array elements that are not at the end, because we can
+just reduce the array element count.
+
+Remove the "store anywhere" function because it was only ever used by
+the callers who used unset to remove elements in the middle of the
+array.
+
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfarray: don't crash when sorting if array element crosses a folio
+
+LOLLM points out that if an array element crosses a folio boundary,
+xfile_get_folio returns a NULL folio pointer.  If this happens,
+si->folio is also set to NULL, and calling folio_pos/folio_address will
+just crash the kernel.  Teach this function to handle this condition by
+falling back to reading the array element into scratchpad memory.
+
+Cc: stable@vger.kernel.org # v6.6
+Fixes: cf36f4f64c2d4e ("xfs: cache pages used for xfarray quicksort convergence")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: add missing healthmon trace strings
+
+LOLLM noticed that we don't have trace strings for all known healthmon
+types and domains.  Fix that.
+
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: fix ondisk symlink target validation in xrep_dinode_check_dfork
+
+LOLLM noticed that online repair of a broken symlink file could fail
+unnecessarily if a local-format symlink target isn't null terminated.
+The ondisk target isn't required to be null terminated, but repair
+enforces that anyway because it uses the validator for the incore
+symlink target.  (The incore buffer is always null-terminated).  Fix
+this by reverting the changes to xfs_symlink_shortform_verify and adding
+an ondisk-specific helper in inode_repair.c.
+
+Cc: stable@vger.kernel.org # v6.8
+Fixes: e744cef2060559 ("xfs: zap broken inode forks")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Dave Chinner <dgc@kernel.org>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: fix xfs_rename_space_res for non-pptr filesystems
+
+We don't need to reserve space for a parent pointer update for an
+existing target if parent pointers are disabled.  Fix this regression
+(which LOLLM noticed) so that rename reservations go back to what they
+were before parent pointers.
+
+Cc: stable@vger.kernel.org # v6.10
+Fixes: 5a8338c88284df ("xfs: Add parent pointers to rename")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: pass xfs_trans_resv object to reservation calculation helpers
+
+xfs_calc_namespace_reservations computes the directory tree related
+transaction reservations for a given xfs_trans_resv object.  The helpers
+it relies on, however, read the live one from the xfs_mount even if
+we're doing this for minlogsize calculations.  In practice this
+shouldn't be a big deal since the minlogsize and live reservation
+objects don't differ in a meaningful way, but LOLLM complained about the
+inconsistency so let's fix it anyway.
+
+Fixes: 7dba4a5fe1c5cd ("xfs: extend transaction reservations for parent attributes")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: clean up after failed metafile relinking
+
+Once we start a metadir update to link in a file, we have to commit or
+cancel it, just like any other operation.  LOLLM pointed out that I
+forgot that, so fix it.  This fixes a bug in xfs_repair.
+
+However, in commit e80fbe1ad8eff7, we made xfs_metadir_cancel a static
+function within xfs_metadir.c, so we can't just add a xfs_metadir_cancel
+call to xfs_dqinode_metadir_link.
+
+Instead, create a new xfs_metadir_link_file helper in xfs_metadir.c that
+takes only the xfs_metadir_update object, and handles everything from
+start to finish.  This enables us to make xfs_metadir_commit a static
+function too.
+
+Fixes: e80fbe1ad8eff7 ("xfs: use metadir for quota inodes")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: fix buffer overruns in xfs_ioc_attr_list
+
+When we converted the al_offset array in struct xfs_attrlist into a VLA,
+the size of the object shrank by 4 bytes.  Unfortunately, the buffer
+size validation in the attrlist ioctl wasn't updated to notice this, so
+the al_offset[0] assignment blindly writes off the end of the buffer.
+LOLLM noticed the omitted check and complained.
+
+Cc: stable@vger.kernel.org # v6.5
+Fixes: 371baf5c9750a2 ("xfs: convert flex-array declarations in struct xfs_attrlist*")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: online quotacheck must dirty dquot if enforcement adjustments needed
+
+LOLLM noticed that we have no way to force xchk_commit_dquot to call
+xfs_qm_adjust_dqenforcement if nothing else is wrong with the dquot.
+Therefore, add a new predicate to force the dirty flag if the dquot has
+zero limits and there are default limits; or if the grace period timer
+needs adjusting.
+
+Cc: stable@vger.kernel.org # v6.9
+Fixes: 96ed2ae4a9b06b ("xfs: repair dquots based on live quotacheck results")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: fix missing xfs_qm_adjust_dqlimits call in quotacheck repair
+
+LOLLM noticed that everywhere else in the kernel, a call to
+xfs_qm_adjust_dqlimits precedes every call to xfs_qm_adjust_dqtimers.
+In particular, mount-time quotacheck does this, but online quotacheck
+does not.
+
+Looking at xfs_qm_adjust_dqlimits, that function is in charge of
+conveying default limits to a dquot if that dquot's limits have been
+zeroed.  That's quite possible in a repair, so we actually need to do
+that.
+
+However, there's a pre-existing pattern in the kernel -- for non-root
+dquots, first we call xfs_qm_adjust_dqlimits to set the dquot's limits
+to the defaults if they are zero, and then xfs_qm_adjust_dqtimers to
+start grace periods if the dquot's usage is above the softlimit.  The
+grace period decision cannot be made correctly if we forget to import
+the default limits.
+
+Therefore, let's combine both into a single xfs_qm_adjust_dqenforcement
+helper that takes care of both pieces, which fixes quotacheck and makes
+it hard to repeat this mistake.
+
+Cc: stable@vger.kernel.org # v6.9
+Fixes: 96ed2ae4a9b06b ("xfs: repair dquots based on live quotacheck results")
+Signed-off-by: Darrick J. Wong <djwong@kernel.org>
+Assisted-by: LOLLM # finding obvious bugs
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+xfs: fix NOFS state corruption in btree split worker
+
+xfs_btree_split_worker() calls xfs_trans_set_context() and
+xfs_trans_clear_context() on the caller's transaction, overwriting
+tp->t_pflags with the worker's NOFS state. When the caller already has
+PF_MEMALLOC_NOFS set (e.g. xfs_end_ioend_write, xfs_dio_write_end_io),
+the corrupted tp->t_pflags causes xfs_trans_free() to erroneously clear
+the caller's NOFS protection.
+
+Use memalloc_nofs_save/restore with a local variable instead so
+tp->t_pflags is never touched.
+
+Closes: https://sashiko.dev/#/patchset/20260902131653.1338227-1-wangkefeng.wang@huawei.com
+Fixes: 756b1c343333 ("xfs: use current->journal_info for detecting transaction recursion")
+Signed-off-by: Kefeng Wang <wangkefeng.wang@huawei.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Brian Foster <bfoster@redhat.com>
+Reviewed-by: Carlos Maiolino <cmaiolino@redhat.com>
+Signed-off-by: Carlos Maiolino <cem@kernel.org>
+
+KVM: arm64: pkvm: Drop keneldoc markers for the allocator structs
+
+chunk_hdr and hyp_allocator are private. Their description is not
+exposed to the API documentation. Drop the kerneldoc markers.
+
+While at it add the missing description for chunk_hdr::data.
+
+Signed-off-by: Vincent Donnefort <vdonnefort@google.com>
+Closes: https://lore.kernel.org/oe-kbuild-all/202610041002.Yvw5qUrt-lkp@intel.com/
+Link: https://patch.msgid.link/20261005072046.2246900-1-vdonnefort@google.com
+Signed-off-by: Marc Zyngier <maz@kernel.org>
+
+soc: qcom: geni-se: Drop unused icc_ddr parameter from geni_icc_get()
+
+geni_icc_get() takes an icc_ddr string argument but never uses it: the
+DDR interconnect path is looked up with the "qup-memory" string literal
+directly, and the sole caller passes that same literal. The parameter
+carries no information.
+
+Drop the icc_ddr parameter and update the prototype and call site
+accordingly.
+
+Signed-off-by: Somesh Dey <somesh.dey@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260930-icc-ddr-param-remove-v1-1-61223714c9bc@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+firmware: qcom: scm: Allow QSEECOM on ThinkPad T14s Gen 7
+
+Allow the use of QSEECOM on the Mahua-based Lenovo ThinkPad T14s Gen 7,
+matching the pattern established for the Yoga Slim 7x Gen 11.
+
+Assisted-by: Claude:claude-opus-4-7
+Signed-off-by: Srinivas Kandagatla <srinivas.kandagatla@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260928145122.1337186-4-srinivas.kandagatla@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+dt-bindings: mailbox: qcom: Document Maili CPUCP mailbox controller
+
+Document the CPU Control Processor (CPUCP) mailbox controller for the
+Qualcomm Maili SoC. It is software compatible with the X1E80100 CPUCP
+mailbox controller and uses it as a fallback compatible string.
+
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Taniya Das <taniya.das@oss.qualcomm.com>
+Reviewed-by: Maria Yu <aiqun.yu@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260907-maili_initial_clock-v5-1-e79bb6b93a49@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+dt-bindings: spmi: glymur-spmi-pmic-arb: Add compatible for Qualcomm Maili SoC
+
+The PMIC arbiter in the Qualcomm Maili SoC is version v8.5, which
+is the same with Hawi and compatible with Glymur. Hence, add a string
+for "qcom,maili-spmi-pmic-arb" as a compatible entry for
+"qcom,glymur-spmi-pmic-arb".
+
+Reviewed-by: Yijie Yang <yijie.yang@oss.qualcomm.com>
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Fenglin Wu <fenglin.wu@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260831-maili-spmi-binding-v2-1-37a25ef3921c@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+soc: qcom: pmic_pdcharger_ulog: prevent work requeue during remove
+
+pmic_pdcharger_ulog_rpmsg_remove() cancels the delayed worker while the
+RPMsg endpoint can still deliver callbacks. The RPMsg core invokes the
+driver remove callback before destroying the endpoint, so a response
+callback can run after cancel_delayed_work_sync() returns and queue the
+worker again.
+
+Device cleanup then frees the devm-allocated pmic_pdcharger_ulog while the
+requeued delayed work still embeds and dereferences that object. KASAN
+reports a slab-use-after-free in pmic_pdcharger_ulog_work().
+
+Use disable_delayed_work_sync() to drain the worker and reject queue
+attempts that race with removal.
+
+The issue was reproduced in four of four runs with the real target driver,
+RPMsg bus removal, endpoint teardown, workqueue code and devres cleanup.
+The test provider delivered a valid response in the window between the
+driver remove callback and endpoint destruction. With this change, the
+same late callback occurred in four of four runs without a KASAN report,
+warning, Oops or panic.
+
+The reproducer uses a test RPMsg provider to control the teardown timing.
+No unprivileged trigger or physical Qualcomm-device result is claimed.
+
+Fixes: 086fdb48bc65 ("soc: qcom: add ADSP PDCharger ULOG driver")
+Assisted-by: Codex:GPT-5
+Signed-off-by: Yibo Tan <lhfff@tju.edu.cn>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260912161210.1683266-1-lhfff@tju.edu.cn
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+ASoC: dt-bindings: qcom,apr: Add modem_apps GLINK channel for shikra
+
+Add support for the modem_apps GLINK channel on Shikra, as audio
+processing is handled through the modem DSP.
+
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Mohammad Rafi Shaik <mohammad.rafi.shaik@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260917-shikra_audio_dts-v3-1-9a49e1ca6370@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+firmware: qcom: tzmem: disable SHM bridge for SM7125 platform
+
+Currently SHM bridge causes RCU stalls when booting. Disable it for
+SM7125 until a fix is available.
+
+Signed-off-by: Vitalii Skorkin <nikroksm@mail.ru>
+Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Acked-by: Bartosz Golaszewski <bartosz.golaszewski@oss.qualcomm.com>
+Signed-off-by: Erikas Bitovtas <xerikasxx@gmail.com>
+Link: https://patch.msgid.link/20260910-sm7125-samsung-v3-2-c467bea0fb9c@gmail.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+soc: qcom: ubwc: Add Kalambo UBWC config
+
+Qualcomm Kalambo is a derivative of the Mahua SoC and shares the same
+Universal Bandwidth Compression (UBWC) configuration. Add the Kalambo
+compatible to the UBWC configuration table to enable support.
+
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Signed-off-by: Gopikrishna Garmidi <gopikrishna.garmidi@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260909-b4-kalambo-crd-v7-5-f5685804478a@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+firmware: qcom: scm: Allow QSEECOM on Kalambo CRD
+
+Add Kalambo CRD board to the QSEECOM allowlist for enabling access to
+efivars.
+
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Signed-off-by: Gopikrishna Garmidi <gopikrishna.garmidi@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260909-b4-kalambo-crd-v7-4-f5685804478a@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+firmware: qcom: scm: Allow QSEECOM on the Glymur QCB
+
+Add Glymur QCB board to the QSEECOM allowlist for enabling access to
+efivars and uefi bootloader.
+
+Reviewed-by: Mukesh Ojha <mukesh.ojha@oss.qualcomm.com>
+Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Signed-off-by: Gopikrishna Garmidi <gopikrishna.garmidi@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260908-glymur-qcb-v3-3-c194c0219218@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+soc: qcom: stats: Add stats compatible and config for Shikra
+
+SoC LPM stats are present in RPM MSGRAM and subsystem LPM stats are
+present in SMEM for Shikra.
+
+For earlier targets using RPM processor like msm8974, rpm_master_stat.c was
+used for subsystem LPM stats since those stats were populated in RPM
+MSGRAM.
+
+Here is a brief summary of previous targets and their stats configuration,
+along with the drivers used to display them.
+
++---------------|----------------------------|---------------------------+
+| SoC           | subsystem LPM stats        | SoC LPM stats             |
+|---------------|----------------------------|---------------------------|
+| msm8974,      | RPM processor MSGRAM       | RPM processor MSGRAM      |
+| msm8226       | (rpm_master_stat.c)        | (qcom_stats.c)            |
+|---------------|----------------------------|---------------------------|
+| sm6350,       | SMEM (DDR)                 | AOP processor MSGRAM      |
+| sdm845, etc.  | (qcom_stats.c)             | (qcom_stats.c)            |
+|---------------|----------------------------|---------------------------|
+| Shikra        | SMEM (DDR)                 | RPM processor MSGRAM      |
+|               | (qcom_stats.c)             | (qcom_stats.c)            |
++---------------|----------------------------|---------------------------+
+
+qcom_stats.c supports both the configurations for shikra, reading subsystem
+LPM stats from SMEM and reading SoC LPM stats from RPM MSGRAM.
+
+A generic "qcom,rpm-stats" compatible only reads SoC LPM stats like vmin
+and vlow. Add shikra rpm compatible and config to read subsystem LPM
+stats too along with SoC LPM stats.
+
+Below is an example showing LPM stats for "apss" subsystem with this
+change:
+
+cat /sys/kernel/debug/qcom_stats/apss
+Count: 2192
+Last Entered At: 5498618336
+Last Exited At: 5498708046
+Accumulated Duration: 2046572620.
+
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Maulik Shah <maulik.shah@oss.qualcomm.com>
+Signed-off-by: Sneh Mankad <sneh.mankad@oss.qualcomm.com>
+Reviewed-by: Komal Bajaj <komal.bajaj@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260907-shikra_stats-v4-2-3825351f9740@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+dt-bindings: soc: qcom: stats: Add compatible for Shikra
+
+SoC LPM stats are present in RPM MSGRAM and subsystem LPM stats are present
+in SMEM for Shikra.
+
+A generic "qcom,rpm-stats" compatible only reads SoC LPM stats like vmin
+and vlow.
+
+Document shikra rpm compatible to read subsystem LPM stats too along with
+SoC LPM stats.
+
+Keep "qcom,rpm-stats" as a fallback for RPM targets, so that SoC level
+stats are still shown even without subsystem level stats support. A plain
+enum can't express that, since it caps compatible at one item. Add a oneOf
+branch with items for this pattern.
+
+Signed-off-by: Sneh Mankad <sneh.mankad@oss.qualcomm.com>
+Reviewed-by: Komal Bajaj <komal.bajaj@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260907-shikra_stats-v4-1-3825351f9740@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+soc: qcom: fix typo "upto" in comment
+
+Correct "upto" to "up to", reported by scripts/checkpatch.pl using the
+misspelling list in scripts/spelling.txt.  Only touches comments, no code
+changes.
+
+Assisted-by: Cursor:claude-opus-5
+Signed-off-by: Hemanth Selam <hemanth.selam@gmail.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260907061742.10954-3-hemanth.selam@gmail.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+firmware: qcom: fix typo "uninterruptable" in comment
+
+Correct "uninterruptable" to "uninterruptible", reported by
+scripts/checkpatch.pl using the misspelling list in scripts/spelling.txt.
+Only touches comments, no code changes.
+
+Assisted-by: Cursor:claude-opus-5
+Signed-off-by: Hemanth Selam <hemanth.selam@gmail.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260907061742.10954-2-hemanth.selam@gmail.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+soc: qcom: socinfo: Add SM8950 SoC ID
+
+Add SoC ID for Qualcomm SM8950 which represents the Maili platform.
+
+Signed-off-by: Jingyi Wang <jingyi.wang@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260922-maili-socinfo-v1-2-a82bd7d4ca77@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+dt-bindings: arm: qcom,ids: Add SoC ID for SM8950
+
+Add the ID for the Qualcomm SM8950 SoC which represents the Maili
+platform.
+
+Signed-off-by: Jingyi Wang <jingyi.wang@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260922-maili-socinfo-v1-1-a82bd7d4ca77@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+soc: qcom: geni-se: provide PROG_RAM_DEPTH for I2C HUB Serial Engines
+
+The I2C Hub serial elements lacks DMA, so the SE_HW_PARAM_2 register which
+is in the DMA register space doesn't exist for those instances.
+
+Provide the ram depth in the compatible data to be used instead
+of the reading the missing SE_HW_PARAM_2 register.
+
+Fixes: 522bfb4f33c0 ("soc: qcom: geni-se: Use HW PROG_RAM_DEPTH to validate firmware size")
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Signed-off-by: Neil Armstrong <neil.armstrong@linaro.org>
+Link: https://patch.msgid.link/20260923-topic-sm8x50-i2c-hub-fw-ram-v3-1-44287b4e814b@linaro.org
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+dt-bindings: mfd: syscon: add qcom,msm8960-sps-sic
+
+Add compat for Smart Peripheral System (SPS) Interrupt Controller (SIC)
+present on Qualcomm MSM8960 SoC.
+
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Antony Kurniawan Soemardi <linux@smankusors.com>
+Link: https://patch.msgid.link/20260803-msm8960-wifi-v4-1-5ffa27aea39d@smankusors.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+firmware: qcom: scm: Hide QCOM_SCM instead of depending on ARCH_QCOM
+
+imx_v6_v7_defconfig fails to link:
+
+  arm-linux-gnueabihf-ld: drivers/firmware/qcom/qcom_scm.o: in function
+  `qcom_scm_pas_init_image':
+  qcom_scm.c:(.text+0xecc): undefined reference to `qcom_tzmem_alloc'
+  qcom_scm.c:(.text+0x2b0): undefined reference to `qcom_tzmem_free'
+  qcom_scm.c:(.text+0x1514): undefined reference to `qcom_tzmem_to_phys'
+
+QCOM_SCM gained a "depends on ARCH_QCOM || COMPILE_TEST", but it is
+selected from 20 places in the tree and several of those are reachable
+without ARCH_QCOM. DRM_MSM is one of them, via SOC_IMX5, which is how
+imx_v6_v7_defconfig ends up here:
+
+  WARNING: unmet direct dependencies detected for QCOM_SCM
+    Depends on [n]: ARCH_QCOM [=n] || COMPILE_TEST [=n]
+    Selected by [y]:
+    - DRM_MSM [=y] && ... && (ARCH_QCOM [=n] || SOC_IMX5 [=y] ||
+      COMPILE_TEST [=n]) && ...
+
+kconfig still honours the select and sets QCOM_SCM=y, but it does not
+propagate the selects of a symbol whose own dependencies are unmet, so
+QCOM_TZMEM is left unset, qcom_tzmem.c is not built, and the
+unconditional qcom_tzmem_*() calls in qcom_scm.c and qcom_scm-smc.c
+have nothing to bind to.
+
+The point of the dependency was only to stop asking the user about
+Qualcomm firmware interfaces when configuring a non-Qualcomm kernel.
+Express that as a prompt condition, which is what the same commit
+already did for QCOM_PAS: the symbol stays invisible, but it no longer
+carries a dependency that silently drops its selects.
+
+Found by KernelCI builds of the linux-next tree.
+
+Fixes: 8fecd3194de3 ("firmware: QCOM interfaces should depend on ARCH_QCOM")
+Reported-by: kernel test robot <lkp@intel.com>
+Closes: https://lore.kernel.org/oe-kbuild-all/202609120634.g0HMAp3g-lkp@intel.com/
+Assisted-by: LLM
+Signed-off-by: Sasha Levin <sashal@kernel.org>
+Reviewed-by: Geert Uytterhoeven <geert+renesas@glider.be>
+Link: https://patch.msgid.link/20260913173049.1168963-1-sashal@kernel.org
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+
+soc: qcom: llcc: Add LLCC configuration for Nord
+
+Add the sub-cache table for Nord, derived from the Nord AU (Safe IVI)
+SCT table and limited to the POR use cases that have a unique SCID and a
+usecase ID in llcc-qcom.h. Nord has the CFG0/CFG1 pairs and the full
+ALGO_ALLOC0..3 set, so it uses the v6 register offsets.
+
+num_banks is set explicitly because LLCC_LB_CNT in LLCC_COMMON_STATUS0
+is four bits wide and cannot report sixteen banks; a wrong count makes
+the driver map a bank aperture in place of the broadcast region and abort
+on the first broadcast read. no_edac is set because the bootloader
+leaves the LLCC EDAC registers locked, as on Glymur.
+
+Signed-off-by: Anurag Pateriya <anurag.pateriya@oss.qualcomm.com>
+Tested-by: Zhangfei Gao <zhangfei.gao@oss.qualcomm.com>
+Reviewed-by: Shawn Guo <shengchao.guo@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Reviewed-by: Komal Bajaj <komal.bajaj@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260910-nord_llcc-v1-2-30fd1cca65fe@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+dt-bindings: cache: qcom,llcc: Add Nord compatible
+
+Nord has four DDR slices with four MACH9 LLCC banks each, so it exposes
+sixteen bank regions plus the shared broadcast OR/AND pair. Add its
+compatible with a matching reg/reg-names group and raise the top level
+maxItems to eighteen.
+
+Signed-off-by: Anurag Pateriya <anurag.pateriya@oss.qualcomm.com>
+Reviewed-by: Shawn Guo <shengchao.guo@oss.qualcomm.com>
+Reviewed-by: Komal Bajaj <komal.bajaj@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260910-nord_llcc-v1-1-30fd1cca65fe@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+dt-bindings: sram: describe the IPQ5424 IMEM as mmio-sram
+
+IMEM shouldn’t be treated as a syscon or simple-mfd because it’s really
+just on‑chip SRAM, not a block of control registers or a device with
+multiple hardware functions.
+
+Describing it as generic mmio‑sram keeps the model simple and closer to
+what the hardware actually is.
+
+Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+Signed-off-by: Kathiravan Thirumoorthy <kathiravan.thirumoorthy@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260727-wdt_reset_reason-v11-1-eeedb22beefe@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+soc: qcom: pmic_glink: Avoid losing early rpmsg probe
+
+The PMIC GLINK rpmsg device can appear before the platform device has
+finished probing. In that case pmic_glink_rpmsg_probe() sees
+__pmic_glink as NULL and returns -ENODEV, which is treated as a fatal
+probe failure for the rpmsg endpoint.
+
+If this race is hit, pg->ept is never installed and PMIC GLINK clients
+never receive the service-up notification. This may leave the system
+with no Type-C functionality and without battery/power supply
+management.
+
+Return -EPROBE_DEFER when the rpmsg endpoint arrives before the platform
+device is ready.
+
+Fixes: 58ef4ece1e41 ("soc: qcom: pmic_glink: Introduce base PMIC GLINK driver")
+Assisted-by: Codex:GPT-5.5
+Signed-off-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260720-topic-pmic_glink_defer-v1-1-94c0f233f2f7@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+soc: qcom: use assign_bit() where applicable
+
+Convert open-coded if/else with set_bit/clear_bit and their
+non-atomic __set_bit/__clear_bit variants to the assign_bit/__assign_bit
+API.
+
+Done with Coccinelle semantic patch:
+    // set_bit -> clear_bit => assign_bit
+
+    @@
+    expression cond, bit, addr;
+    @@
+
+    -if (cond)
+    -        set_bit(bit, addr);
+    -else
+    -        clear_bit(bit, addr);
+    +assign_bit(bit, addr, cond);
+
+    // clear_bit -> set_bit => assign_bit
+
+    @@
+    expression cond, bit, addr;
+    @@
+
+    -if (cond)
+    -        clear_bit(bit, addr);
+    -else
+    -        set_bit(bit, addr);
+    +assign_bit(bit, addr, !cond);
+
+Signed-off-by: Peng Fan <peng.fan@nxp.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260918141833.3023124-1-peng.fan@oss.nxp.com
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+soc: qcom: ubwc: Add UBWC config for MSM8952
+
+MSM8952 uses Adreno 405 and predates ubwc just like MSM8939.
+
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Signed-off-by: Muzaffer Kadir <muzafferkadir@mainlining.org>
+Link: https://patch.msgid.link/20260921-msm8952-initial-support-v3-14-b96fd3fe298b@mainlining.org
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+dt-bindings: firmware: qcom,scm: Document MSM8952 SCM
+
+Document the scm compatible for msm8952 SoC.
+
+Signed-off-by: Muzaffer Kadir <muzafferkadir@mainlining.org>
+Link: https://patch.msgid.link/20260921-msm8952-initial-support-v3-11-b96fd3fe298b@mainlining.org
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+firmware: qcom_scm: align PAS resource table retry
+
+The initial PAS resource-table buffer can be too small. TrustZone
+returns the required size and the wrapper retries the SCM call.
+Although qcom_tzmem_alloc() aligns the allocated buffer,
+the size passed to TrustZone remained unaligned.
+
+Align the retry size to a page boundary so that both the buffer
+and its advertised size satisfy the PAS/TrustZone contract.
+
+Fixes: 8b9d2050cfa0 ("firmware: qcom_scm: Add qcom_scm_pas_get_rsc_table() to get resource table")
+Signed-off-by: Mukesh Ojha <mukesh.ojha@oss.qualcomm.com>
+Reviewed-by: Bartosz Golaszewski <bartosz.golaszewski@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260921195636.1925869-3-mukesh.ojha@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+firmware: qcom_scm: handle empty PAS resource table
+
+The PAS resource-table query may successfully return a zero-sized
+table. kmemdup() with a zero length returns ZERO_SIZE_PTR,
+which is stored in rproc->table_ptr. The remoteproc core then
+dereferences this invalid pointer while processing resources.
+
+Treat a zero-sized result as an absent resource table and return
+NULL after releasing the TrustZone memory buffer. This allows the
+remoteproc core to skip resource-table processing.
+
+Fixes: 8b9d2050cfa0 ("firmware: qcom_scm: Add qcom_scm_pas_get_rsc_table() to get resource table")
+Signed-off-by: Mukesh Ojha <mukesh.ojha@oss.qualcomm.com>
+Reviewed-by: Bartosz Golaszewski <bartosz.golaszewski@oss.qualcomm.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260921195636.1925869-2-mukesh.ojha@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+firmware: qcom: tzmem: Use DO_ONCE_SLEEPABLE() in qcom_tzmem_enable()
+
+qcom_tzmem_enable() is called from qcom_scm_probe() in a sleepable process
+context. The helper it wraps, qcom_tzmem_init(), calls
+qcom_scm_shm_bridge_enable() -> qcom_scm_call(), which invokes
+might_sleep() and later acquires the qcom_scm_lock mutex via
+__scm_smc_do().
+
+DO_ONCE() takes the once_lock spinlock with IRQs disabled, so invoking
+qcom_tzmem_init() from inside DO_ONCE() runs a sleepable call chain in
+atomic context. CONFIG_DEBUG_ATOMIC_SLEEP=y catches this on boot:
+
+  BUG: sleeping function called from invalid context at drivers/firmware/qcom/qcom_scm.c:334
+  in_atomic(): 1, irqs_disabled(): 1, non_block: 0, pid: 49, name: kworker/u16:2
+  ...
+   __might_resched+0x148/0x24c
+   __might_sleep+0x48/0x7c
+   qcom_scm_call+0x30/0xc0
+   __qcom_scm_is_call_available+0x98/0x100
+   qcom_scm_shm_bridge_enable+0x60/0xbc
+   qcom_tzmem_enable+0xf8/0x118
+   qcom_scm_probe+0x2d0/0x680
+
+  [ BUG: Invalid wait context ]
+  ...
+  kworker/u16:2/49 is trying to lock:
+  ffffa83e8a485e38 (qcom_scm_lock){....}-{4:4}, at: __scm_smc_do+0x70/0x488
+
+Switch to DO_ONCE_SLEEPABLE(), which guards the one-shot init with a
+mutex-style path (__do_once_sleepable_start/done) that is safe to hold
+across sleeping callees. All callers of qcom_tzmem_enable() are in
+process context (driver probe), so this is safe.
+
+Fixes: 9941fe8a04f3 ("firmware: qcom: scm: Fix tzmem state on probe retry")
+Reported-by: Marek Szyprowski <m.szyprowski@samsung.com>
+Closes: https://lore.kernel.org/lkml/5ea74dd3-7471-4c7c-9242-c2005312b1ab@samsung.com/
+Reviewed-by: Bartosz Golaszewski <bartosz.golaszewski@oss.qualcomm.com>
+Signed-off-by: Mukesh Ojha <mukesh.ojha@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260921195636.1925869-1-mukesh.ojha@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
+
+soc: qcom: socinfo: Add SM8975 SoC ID
+
+Add SoC ID for Qualcomm SM8975 which represents the Hawi platform.
+
+Signed-off-by: Mukesh Ojha <mukesh.ojha@oss.qualcomm.com>
+Link: https://patch.msgid.link/20260923-hawi-socinfo-v1-2-f0d1aaee9323@oss.qualcomm.com
+Signed-off-by: Bjorn Andersson <bjorn.andersson@oss.qualcomm.com>
