@@ -4,10 +4,16 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 export MM_ROOT="$ROOT"
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
-PY="${PYTHON:-$ROOT/.venv/bin/python}"
+if [[ -n "${PYTHON:-}" ]]; then
+  PY="$PYTHON"
+elif [[ -x "$ROOT/.venv/bin/python" ]]; then
+  PY="$ROOT/.venv/bin/python"
+else
+  PY="$(command -v python3 || command -v python || true)"
+fi
 
-if [[ ! -x "$PY" ]]; then
-  echo "python interpreter not found: $PY" >&2
+if [[ -z "$PY" || ! -x "$PY" ]]; then
+  echo "python interpreter not found (set PYTHON or create .venv)" >&2
   exit 1
 fi
 
