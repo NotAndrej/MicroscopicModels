@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 CC="${CLANG:-clang}"
 
-"$CC" --target=wasm32 -O3 -nostdlib \
+"$CC" --target=wasm32 -O3 -msimd128 -ffast-math -nostdlib \
   -Wl,--no-entry \
   -Wl,--allow-undefined \
   -Wl,--export-memory \

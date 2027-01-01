@@ -4,6 +4,21 @@ typedef int i32;
 typedef unsigned long long u64;
 typedef float f32;
 typedef double f64;
+typedef f32 v4f __attribute__((vector_size(16)));
+
+static inline v4f vload(const f32 *p) {
+  v4f v;
+  __builtin_memcpy(&v, p, sizeof(v));
+  return v;
+}
+
+static inline void vstore(f32 *p, v4f v) {
+  __builtin_memcpy(p, &v, sizeof(v));
+}
+
+static inline f32 vhsum(v4f v) {
+  return (v[0] + v[1]) + (v[2] + v[3]);
+}
 
 #define MODEL_CAP (4u * 1024u * 1024u)
 #define PROMPT_CAP 4096
@@ -21,7 +36,7 @@ typedef double f64;
 
 #define EXPORT __attribute__((visibility("default")))
 
-extern void mm_progress(int tokens);
+extern void mm_progress(int out_len);
 
 static u8 model_buf[MODEL_CAP] __attribute__((aligned(16)));
 static u8 prompt_buf[PROMPT_CAP];
@@ -55,22 +70,22 @@ static const f32 *p_w1[MAX_LAYERS];
 static const f32 *p_w2[MAX_LAYERS];
 static const f32 *p_w3[MAX_LAYERS];
 
-static f32 x_buf[MAX_DIM];
-static f32 h_buf[MAX_DIM];
-static f32 q_buf[MAX_DIM];
-static f32 k_buf[MAX_KV_DIM];
-static f32 v_buf[MAX_KV_DIM];
-static f32 y_buf[MAX_DIM];
-static f32 o_buf[MAX_DIM];
-static f32 gate_buf[MAX_HIDDEN];
-static f32 up_buf[MAX_HIDDEN];
-static f32 act_buf[MAX_HIDDEN];
-static f32 logits_buf[MAX_VOCAB];
-static f32 probs_buf[MAX_VOCAB];
-static f32 scores_buf[MAX_SEQ];
+static f32 x_buf[MAX_DIM] __attribute__((aligned(16)));
+static f32 h_buf[MAX_DIM] __attribute__((aligned(16)));
+static f32 q_buf[MAX_DIM] __attribute__((aligned(16)));
+static f32 k_buf[MAX_KV_DIM] __attribute__((aligned(16)));
+static f32 v_buf[MAX_KV_DIM] __attribute__((aligned(16)));
+static f32 y_buf[MAX_DIM] __attribute__((aligned(16)));
+static f32 o_buf[MAX_DIM] __attribute__((aligned(16)));
+static f32 gate_buf[MAX_HIDDEN] __attribute__((aligned(16)));
+static f32 up_buf[MAX_HIDDEN] __attribute__((aligned(16)));
+static f32 act_buf[MAX_HIDDEN] __attribute__((aligned(16)));
+static f32 logits_buf[MAX_VOCAB] __attribute__((aligned(16)));
+static f32 probs_buf[MAX_VOCAB] __attribute__((aligned(16)));
+static f32 scores_buf[MAX_SEQ] __attribute__((aligned(16)));
 static int idx_buf[MAX_VOCAB];
-static f32 k_cache[MAX_LAYERS * MAX_SEQ * MAX_KV_DIM];
-static f32 v_cache[MAX_LAYERS * MAX_SEQ * MAX_KV_DIM];
+static f32 k_cache[MAX_LAYERS * MAX_SEQ * MAX_KV_DIM] __attribute__((aligned(16)));
+static f32 v_cache[MAX_LAYERS * MAX_SEQ * MAX_KV_DIM] __attribute__((aligned(16)));
 
 #define MT_N 624
 #define MT_M 397
@@ -101,15 +116,48 @@ static f64 mm_expd(f64 x) {
   f64 r = (x - (f64)n * ln2_hi) - (f64)n * ln2_lo;
   f64 p = 1.0 + r * (1.0 + r * (0.5 + r * (0.16666666666666666 + r * (0.041666666666666664 +
           r * (0.008333333333333333 + r * (0.001388888888888889 + r * (0.0001984126984126984 +
-          r * (0.0000248015873015873 + r * (0.0000027557319223985893 +
-          r * (0.0000002755731922398589 + r * 0.00000002505210838544172))))))))));
+          r * 0.0000248015873015873)))))));
   union { u64 u; f64 f; } scale;
   scale.u = (u64)(n + 1023) << 52;
   return p * scale.f;
 }
 
 static f32 mm_expf(f32 x) {
-  return (f32)mm_expd((f64)x);
+  if (x < -87.0f) return 0.0f;
+  if (x > 88.0f) x = 88.0f;
+  const f32 inv_ln2 = 1.4426950408889634f;
+  const f32 ln2_hi = 0.693145751953125f;
+  const f32 ln2_lo = 1.428606765330187e-6f;
+  f32 z = x * inv_ln2;
+  int n = (int)(z >= 0.0f ? z + 0.5f : z - 0.5f);
+  f32 r = (x - (f32)n * ln2_hi) - (f32)n * ln2_lo;
+  f32 p = 1.0f + r * (1.0f + r * (0.5f + r * (0.16666667f + r * (0.041666668f +
+          r * (0.008333334f + r * (0.0013888889f + r * 0.0001984127f))))));
+  union { u32 u; f32 f; } scale;
+  scale.u = (u32)(n + 127) << 23;
+  return p * scale.f;
+}
+
+static f32 mm_logf(f32 x) {
+  union { u32 u; f32 f; } v;
+  v.f = x;
+  int e = (int)((v.u >> 23) & 0xffu) - 127;
+  v.u = (v.u & 0x007fffffu) | 0x3f800000u;
+  f32 m = v.f;
+  if (m > 1.41421356f) {
+    m *= 0.5f;
+    e += 1;
+  }
+  f32 y = (m - 1.0f) / (m + 1.0f);
+  f32 y2 = y * y;
+  f32 p = 0.07692308f;
+  p = 0.09090909f + y2 * p;
+  p = 0.11111111f + y2 * p;
+  p = 0.14285714f + y2 * p;
+  p = 0.2f + y2 * p;
+  p = 0.33333334f + y2 * p;
+  p = 1.0f + y2 * p;
+  return 2.0f * y * p + (f32)e * 0.69314718056f;
 }
 
 static f64 mm_logd(f64 x) {
@@ -124,13 +172,13 @@ static f64 mm_logd(f64 x) {
   }
   f64 y = (m - 1.0) / (m + 1.0);
   f64 y2 = y * y;
-  f64 term = y;
-  f64 sum = 0.0;
-  for (int k = 1; k <= 31; k += 2) {
-    sum += term / (f64)k;
-    term *= y2;
-  }
-  return 2.0 * sum + (f64)e * 0.693147180559945309417232121458176568;
+  static const f64 inv_odd[16] = {
+    1.0, 1.0 / 3.0, 1.0 / 5.0, 1.0 / 7.0, 1.0 / 9.0, 1.0 / 11.0, 1.0 / 13.0, 1.0 / 15.0,
+    1.0 / 17.0, 1.0 / 19.0, 1.0 / 21.0, 1.0 / 23.0, 1.0 / 25.0, 1.0 / 27.0, 1.0 / 29.0, 1.0 / 31.0
+  };
+  f64 p = inv_odd[15];
+  for (int i = 14; i >= 0; i--) p = inv_odd[i] + y2 * p;
+  return 2.0 * y * p + (f64)e * 0.693147180559945309417232121458176568;
 }
 
 static u32 mt_twist(u32 u, u32 v) {
@@ -179,19 +227,32 @@ static f64 mt_uniform_double(void) {
 }
 
 static void matvec(const f32 *w, const f32 *x, f32 *out, int out_dim, int in_dim) {
+  int vec_dim = in_dim & ~3;
   for (int o = 0; o < out_dim; o++) {
     const f32 *row = w + o * in_dim;
-    f32 s = 0.0f;
-    for (int i = 0; i < in_dim; i++) s += row[i] * x[i];
+    v4f acc = {0.0f, 0.0f, 0.0f, 0.0f};
+    int i = 0;
+    for (; i < vec_dim; i += 4) acc += vload(row + i) * vload(x + i);
+    f32 s = vhsum(acc);
+    for (; i < in_dim; i++) s += row[i] * x[i];
     out[o] = s;
   }
 }
 
 static void rmsnorm(const f32 *x, const f32 *w, f32 *out, int dim) {
-  f32 ss = 0.0f;
-  for (int i = 0; i < dim; i++) ss += x[i] * x[i];
+  int vec_dim = dim & ~3;
+  v4f acc = {0.0f, 0.0f, 0.0f, 0.0f};
+  int i = 0;
+  for (; i < vec_dim; i += 4) {
+    v4f v = vload(x + i);
+    acc += v * v;
+  }
+  f32 ss = vhsum(acc);
+  for (; i < dim; i++) ss += x[i] * x[i];
   f32 scale = 1.0f / __builtin_sqrtf(ss / (f32)dim + 1e-5f);
-  for (int i = 0; i < dim; i++) out[i] = x[i] * scale * w[i];
+  i = 0;
+  for (; i < vec_dim; i += 4) vstore(out + i, vload(x + i) * scale * vload(w + i));
+  for (; i < dim; i++) out[i] = x[i] * scale * w[i];
 }
 
 static void rope(f32 *vec, int n_heads, int half, const f32 *cos, const f32 *sin) {
@@ -239,8 +300,11 @@ static void forward_token(int tok, int pos) {
       int kvh = h / repeat;
       for (int j = 0; j <= pos; j++) {
         const f32 *kj = k_cache + ((l * MAX_SEQ + j) * MAX_KV_DIM) + kvh * head_dim;
-        f32 s = 0.0f;
-        for (int d = 0; d < head_dim; d++) s += qh[d] * kj[d];
+        v4f acc = {0.0f, 0.0f, 0.0f, 0.0f};
+        int d = 0;
+        for (; d + 4 <= head_dim; d += 4) acc += vload(qh + d) * vload(kj + d);
+        f32 s = vhsum(acc);
+        for (; d < head_dim; d++) s += qh[d] * kj[d];
         scores_buf[j] = s * inv_sqrt_hd;
       }
       f32 mx = scores_buf[0];
@@ -252,11 +316,22 @@ static void forward_token(int tok, int pos) {
       }
       for (int j = 0; j <= pos; j++) scores_buf[j] /= sum;
       f32 *oh = y_buf + h * head_dim;
-      for (int d = 0; d < head_dim; d++) oh[d] = 0.0f;
-      for (int j = 0; j <= pos; j++) {
-        const f32 *vj = v_cache + ((l * MAX_SEQ + j) * MAX_KV_DIM) + kvh * head_dim;
-        f32 w = scores_buf[j];
-        for (int d = 0; d < head_dim; d++) oh[d] += w * vj[d];
+      int d0 = 0;
+      for (; d0 + 4 <= head_dim; d0 += 4) {
+        v4f acc = {0.0f, 0.0f, 0.0f, 0.0f};
+        for (int j = 0; j <= pos; j++) {
+          const f32 *vj = v_cache + ((l * MAX_SEQ + j) * MAX_KV_DIM) + kvh * head_dim + d0;
+          acc += scores_buf[j] * vload(vj);
+        }
+        vstore(oh + d0, acc);
+      }
+      for (; d0 < head_dim; d0++) {
+        f32 s = 0.0f;
+        for (int j = 0; j <= pos; j++) {
+          const f32 *vj = v_cache + ((l * MAX_SEQ + j) * MAX_KV_DIM) + kvh * head_dim;
+          s += scores_buf[j] * vj[d0];
+        }
+        oh[d0] = s;
       }
     }
 
@@ -274,16 +349,7 @@ static void forward_token(int tok, int pos) {
   }
 
   rmsnorm(x_buf, p_norm, h_buf, dim);
-  if (p_lm) {
-    matvec(p_lm, h_buf, logits_buf, cfg_vocab, dim);
-  } else {
-    for (int v = 0; v < cfg_vocab; v++) {
-      const f32 *row = p_tok + v * dim;
-      f32 s = 0.0f;
-      for (int i = 0; i < dim; i++) s += row[i] * h_buf[i];
-      logits_buf[v] = s;
-    }
-  }
+  matvec(p_lm ? p_lm : p_tok, h_buf, logits_buf, cfg_vocab, dim);
 }
 
 static void softmax_inplace(f32 *a, int n) {
@@ -295,6 +361,32 @@ static void softmax_inplace(f32 *a, int n) {
     sum += a[i];
   }
   for (int i = 0; i < n; i++) a[i] /= sum;
+}
+
+static void sift_indices_desc(int root, int end) {
+  while (2 * root + 1 < end) {
+    int child = 2 * root + 1;
+    if (child + 1 < end && logits_buf[idx_buf[child + 1]] > logits_buf[idx_buf[child]]) child++;
+    if (logits_buf[idx_buf[child]] > logits_buf[idx_buf[root]]) {
+      int tmp = idx_buf[root];
+      idx_buf[root] = idx_buf[child];
+      idx_buf[child] = tmp;
+      root = child;
+    } else {
+      break;
+    }
+  }
+}
+
+static void sort_indices_desc(int n) {
+  for (int i = 0; i < n; i++) idx_buf[i] = i;
+  for (int start = n / 2 - 1; start >= 0; start--) sift_indices_desc(start, n);
+  for (int end = n - 1; end > 0; end--) {
+    int tmp = idx_buf[0];
+    idx_buf[0] = idx_buf[end];
+    idx_buf[end] = tmp;
+    sift_indices_desc(0, end);
+  }
 }
 
 static int sample_next(f32 temperature, f32 top_p, int top_k) {
@@ -324,16 +416,7 @@ static int sample_next(f32 temperature, f32 top_p, int top_k) {
   }
 
   if (top_p > 0.0f && top_p < 1.0f) {
-    for (int i = 0; i < vocab; i++) idx_buf[i] = i;
-    for (int i = 0; i < vocab; i++) {
-      int best = i;
-      for (int j = i + 1; j < vocab; j++) {
-        if (logits_buf[idx_buf[j]] > logits_buf[idx_buf[best]]) best = j;
-      }
-      int tmp = idx_buf[i];
-      idx_buf[i] = idx_buf[best];
-      idx_buf[best] = tmp;
-    }
+    sort_indices_desc(vocab);
     f32 mx = logits_buf[idx_buf[0]];
     f32 sum = 0.0f;
     for (int r = 0; r < vocab; r++) {
@@ -342,20 +425,30 @@ static int sample_next(f32 temperature, f32 top_p, int top_k) {
     }
     for (int r = 0; r < vocab; r++) probs_buf[r] /= sum;
     f32 cumulative = 0.0f;
+    f32 kept_sum = 0.0f;
     for (int r = 0; r < vocab; r++) {
       f32 p = probs_buf[r];
       cumulative += p;
-      if ((cumulative - p) > top_p) logits_buf[idx_buf[r]] = -3.402823e38f;
+      if ((cumulative - p) > top_p) probs_buf[r] = 0.0f;
+      kept_sum += probs_buf[r];
     }
+    for (int r = 0; r < vocab; r++) logits_buf[idx_buf[r]] = probs_buf[r] / kept_sum;
+  } else {
+    softmax_inplace(logits_buf, vocab);
   }
-
-  softmax_inplace(logits_buf, vocab);
 
   int best = 0;
   f32 best_ratio = -3.402823e38f;
   for (int i = 0; i < vocab; i++) {
     f64 u = mt_uniform_double();
-    f32 q = (f32)(-mm_logd(1.0 - u));
+    f32 uf = (f32)u;
+    f32 q;
+    if (u < 0.01) {
+      q = uf * (1.0f + uf * (0.5f + uf * (0.33333334f + uf * (0.25f +
+          uf * (0.2f + uf * 0.16666667f)))));
+    } else {
+      q = -mm_logf(1.0f - uf);
+    }
     f32 ratio = logits_buf[i] / q;
     if (ratio > best_ratio) {
       best_ratio = ratio;
@@ -546,7 +639,7 @@ EXPORT int mm_generate(int prompt_len, int max_new_tokens, u32 seed, f32 tempera
       output_buf[n_tokens++] = (u8)nxt;
       generated++;
       space_run = (nxt == ' ') ? space_run + 1 : 0;
-      if (generated == 1 || (generated % 16) == 0) mm_progress(generated);
+      if (generated == 1 || (generated % 8) == 0) mm_progress(n_tokens);
 
       if (stop_mode != 0) {
         int gen_len = n_tokens - base_len;

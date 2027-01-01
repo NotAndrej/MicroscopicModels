@@ -115,8 +115,8 @@ function showLoading() {
   els.welcome.hidden = true;
   els.result.hidden = false;
   els.copy.hidden = true;
-  els.resultText.className = 'result-text loading';
-  els.resultText.textContent = 'generating';
+  els.resultText.className = 'result-text streaming';
+  els.resultText.textContent = '';
   els.resultStats.hidden = false;
   updateStats(0, 0);
 }
@@ -197,7 +197,10 @@ async function onGenerate() {
     const res = await send(
       'generate',
       { modelId: model.id, seed, temperature },
-      (progress) => updateStats(progress.tokens, progress.elapsedMs),
+      (progress) => {
+        els.resultText.textContent = progress.text;
+        updateStats(progress.tokens, progress.elapsedMs);
+      },
     );
     showResult(res);
   } catch (err) {
@@ -221,7 +224,7 @@ function init() {
     showFatal('This browser does not support Web Workers and WebAssembly.');
     return;
   }
-  worker = new Worker('worker.js?v=20270101-4');
+  worker = new Worker('worker.js?v=20270101-7');
   worker.onmessage = handleWorkerMessage;
   worker.onerror = (event) => {
     els.generate.disabled = true;

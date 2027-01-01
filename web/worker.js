@@ -11,13 +11,13 @@ async function initWasm() {
   if (!wasmPromise) {
     wasmPromise = (async () => {
       const url = new URL('./wasm/microscopicmodels.wasm', self.location);
-      url.searchParams.set('v', '20270101-4');
+      url.searchParams.set('v', '20270101-7');
       const response = await fetch(url, { cache: 'no-store' });
       if (!response.ok) throw new Error(`Failed to load WASM (${response.status})`);
       const imports = {
         env: {
-          mm_progress: (tokens) => {
-            if (progressHandler) progressHandler(tokens);
+          mm_progress: (outLen) => {
+            if (progressHandler) progressHandler(outLen);
           },
         },
       };
@@ -91,6 +91,12 @@ function stripCveMarkdown(text) {
     .replace(/\n{3,}/g, '\n\n');
 }
 
+function cleanText(text, modelId) {
+  if (modelId === 'bible300k') return text.replace(/^[ \t]*\d+[ \t]+/gm, '');
+  if (modelId === 'cve300k') return stripCveMarkdown(text);
+  return text;
+}
+
 async function generate({ id, modelId, seed, temperature }) {
   const ex = await initWasm();
   const entry = await loadModel(modelId);
@@ -100,9 +106,23 @@ async function generate({ id, modelId, seed, temperature }) {
   new Uint8Array(ex.memory.buffer, ex.mm_prompt_ptr(), prompt.length).set(prompt);
   const temp = Number.isFinite(temperature) ? temperature : 0.8;
   const stopMode = STOP_MODES[modelId] || 0;
+  const skip = Math.min(prompt.length, entry.config.architecture.max_seq_len);
   const started = performance.now();
-  progressHandler = (tokens) => {
-    self.postMessage({ id, progress: true, tokens, elapsedMs: performance.now() - started });
+  let lastPost = 0;
+  const previewDecoder = new TextDecoder('utf-8');
+  progressHandler = (outLenNow) => {
+    const now = performance.now();
+    if (lastPost === 0 || now - lastPost >= 16) {
+      lastPost = now;
+      const bytes = new Uint8Array(ex.memory.buffer, ex.mm_output_ptr(), outLenNow);
+      self.postMessage({
+        id,
+        progress: true,
+        text: cleanText(previewDecoder.decode(bytes), modelId),
+        tokens: Math.max(0, outLenNow - skip),
+        elapsedMs: now - started,
+      });
+    }
   };
   let outLen;
   try {
@@ -112,14 +132,8 @@ async function generate({ id, modelId, seed, temperature }) {
   }
   const elapsedMs = performance.now() - started;
   if (outLen < 0) throw new Error(`Generation failed: ${wasmError(ex)}`);
-  const skip = Math.min(prompt.length, entry.config.architecture.max_seq_len);
   const bytes = new Uint8Array(ex.memory.buffer, ex.mm_output_ptr(), outLen);
-  let text = new TextDecoder('utf-8').decode(bytes);
-  if (modelId === 'bible300k') {
-    text = text.replace(/^[ \t]*\d+[ \t]+/gm, '');
-  } else if (modelId === 'cve300k') {
-    text = stripCveMarkdown(text);
-  }
+  const text = cleanText(new TextDecoder('utf-8').decode(bytes), modelId);
   return { text, tokens: Math.max(0, outLen - skip), elapsedMs };
 }
 
