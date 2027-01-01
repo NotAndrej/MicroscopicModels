@@ -195,7 +195,7 @@ function init() {
     showFatal('This browser does not support Web Workers and WebAssembly.');
     return;
   }
-  worker = new Worker('worker.js?v=20270101-1');
+  worker = new Worker('worker.js?v=20270101-2');
   worker.onmessage = handleWorkerMessage;
   worker.onerror = (event) => {
     els.generate.disabled = true;
