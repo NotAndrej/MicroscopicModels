@@ -1,0 +1,27 @@
+domutils: Deeply nested documents overflow the call stack during text extraction
+
+### Impact
+
+Applications that extract text from untrusted HTML or XML documents with domutils' `getText()`, `textContent()` or `innerText()` are affected. These functions called themselves once per level of the document, so a deeply nested document exhausts the JavaScript call stack and makes them throw a `RangeError`. On Node.js with its default stack size, 10,000 nested `<b>` tags (30 KB) are enough for domutils 4.0.2. If the application does not catch the error, it can fail the request or terminate the process.
+
+### Affected versions
+
+`>= 1.1.0, <= 4.0.2`: `getText()` from 1.1.0, `textContent()` and `innerText()` from 2.7.0.
+
+### Patches
+
+Fixed in 4.1.0, which collects text with an explicit stack instead of recursion.
+
+### Workarounds
+
+Catch errors thrown by these functions and treat the document as invalid, or reject documents nested deeper than the application needs before extracting text.
+
+### Proof of concept
+
+```js
+import { parseDocument } from "htmlparser2";
+import { getText } from "domutils";
+
+getText(parseDocument("<b>".repeat(10_000) + "x").children);
+// RangeError: Maximum call stack size exceeded
+```

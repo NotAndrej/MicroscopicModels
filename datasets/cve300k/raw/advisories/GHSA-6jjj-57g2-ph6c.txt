@@ -1,0 +1,63 @@
+go.qbee.io/transport: Symlink-chain path traversal in TAR extraction
+
+### Summary
+
+go.qbee.io/transport contains an incomplete fix for the symlink-chain path traversal issue previously tracked as GHSA-f9m7-vc86-p6jj / CVE-2026-55828.
+
+While the patch in v1.26.25 successfully blocked the final-symlink overwrite variant, it remained possible to bypass this validation by utilizing an intermediate symlink path component during directory and file extraction. This allowed deterministic file creation and writing outside the intended extraction destination.
+
+**This issue has been fully resolved in version v1.26.27.**
+
+### Technical Details
+
+The root cause stems from a mismatch between lexical path validation and kernel symlink resolution during archive extraction.
+
+In v1.26.25, extractFile removed the final target path before opening the regular file with O_EXCL, effectively blocking final-symlink exploitation. However, if an intermediate directory component is a symlink, the extraction logic failed to safely evaluate the fully resolved path.
+
+#### The Intermediate Symlink Bypass
+
+An attacker could structure a malicious TAR archive containing an intermediate directory symlink that resolves to a parent or system directory.
+
+For example, consider an archive layout structured like this:
+
+```
+1.	d -> . (A symlink pointing to the current directory)
+2.	evil -> d/.. (A symlink pointing to d/.., which lexically collapses to the extraction root)
+3.	evil/outside-dir/ (A directory entry)
+4.	evil/outside-dir/payload.txt (A regular file entry)
+```
+
+When validateSymlink evaluated dest/evil, lexical cleaning collapsed `dest/d/..` back into dest, falsely determining it to be safe.
+
+However, during actual filesystem resolution by the kernel:
+```dest/evil/outside-dir 
+  => dest/d/../outside-dir 
+  => dest/./../outside-dir 
+  => [parent-of-dest]/outside-dir
+```
+
+Consequently, operations like `os.MkdirAll` and `os.OpenFile` followed the intermediate evil symlink, allowing directories and payloads to be created completely outside the designated extraction folder. This bypass logic could also be chained multi-levels deep (e.g., `d/d/../..`) to escape deeper directory bounds.
+
+### Impact
+
+This path traversal vulnerability allows an attacker capable of providing a malicious TAR stream to create or overwrite files outside the intended extraction target.
+
+- Integrity/Write Primitive: The vulnerability provides an arbitrary file creation and write primitive. It does not provide a read primitive.
+
+- Privilege Escalation Risk: In flows where the extraction agent executes with root privileges, this results in a root-privileged arbitrary write. Depending on the deployment environment and reachable target paths (e.g., system configuration files or binaries), this could lead to local privilege escalation or remote code execution.
+
+### Remediation
+
+#### Upgrade Actions
+
+All users are strongly advised to upgrade to go.qbee.io/transport version v1.26.27 immediately.
+
+#### Secure Architecture Recommendations
+
+For developers implementing archive extraction patterns:
+
+- Disable Symlinks: Unless explicitly required by product architecture, reject symlinks entirely within untrusted archives.
+
+- Component Walking: If symlinks must be supported, walk and validate every individual path component relative to a trusted destination directory descriptor.
+
+- Safe System Calls: On Unix/Linux platforms, favor an openat-style implementation using operations relative to a trusted directory file descriptor, utilizing O_NOFOLLOW flags where applicable to prevent intermediate symlink traversal.

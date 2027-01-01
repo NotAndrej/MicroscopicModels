@@ -1,0 +1,19 @@
+MongoDB Node.js driver timeout can expose other users’ database replies
+
+### Impact
+
+Applications that set `timeoutMS` (the experimental Client-Side Operation Timeout feature) are affected. If a write uses almost all of its `timeoutMS` budget on a slow link to the database, the driver throws `MongoOperationTimeoutError` after the command was already sent, but in versions >= 6.11.0 through < 6.22.0 and >= 7.0.0 through < 7.8.0 it did not close the connection. The connection returned to the pool with the server's reply unread, so later operations on it received the previous operation's reply, with no error. In a multi-user application this can expose one user's data to another.
+
+Applications that never set `timeoutMS` are **not** affected.
+
+### Workarounds
+Do not pass `timeoutMS` anywhere (client options, connection string, `Db`, `Collection`, etc.).
+
+The only other mitigation is upgrading to v7.8.0 (for users on 7.x) or v6.22.0 (for users on 6.x), where `timeoutMS` is deprecated and has no effect.
+
+### Proof of Concept
+1. Create a client with `timeoutMS` set and `maxPoolSize: 1`.
+2. Add latency between the application and the database so the driver measures a round-trip time above 0.
+3. Run a write that uses nearly all of the `timeoutMS` budget. It fails with `MongoOperationTimeoutError: Server roundtrip time is greater than the time remaining`.
+4. Run another operation. On an affected version it receives the reply to the earlier write.
+5. On v7.8.0 `timeoutMS` is ignored, so each operation receives its own reply.

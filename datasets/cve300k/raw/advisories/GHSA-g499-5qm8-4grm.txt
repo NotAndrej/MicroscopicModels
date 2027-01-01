@@ -1,0 +1,26 @@
+OpenAM has stored SSRF via entitlement listener registration
+
+## Summary
+
+The entitlement listener REST endpoint (`POST /openam/ws/1/entitlement/listener`) registers a client-supplied `url` as a policy-change notification callback without validating its scheme, host or address. When any entitlement policy is created, modified or deleted, OpenAM issues an HTTP POST (with policy metadata in the body) to every registered URL — a **persistent, stored server-side request forgery (SSRF)**. The callback is persisted, so it fires on every policy change until removed. Registration requires an authenticated caller with entitlement/policy-administration (delegation) privileges.
+
+## Impact
+
+- SSRF to internal services and cloud metadata endpoints (e.g. `169.254.169.254`).
+- Internal network/port probing (persistent, with retries).
+- Disclosure of policy-change metadata (realm, privilege name, resource patterns) in the POST body.
+
+## Affected / Fix
+
+- Affects OpenAM releases up to and including **16.1.1**. (On 16.1.1 the `/ws/*` servlet is non-functional out of the box due to an unrelated Jersey/Jakarta configuration regression; the vulnerable code is unchanged and exploitable where `/ws/*` is functional.)
+- A fix is prepared: registered listener URLs are validated (http/https only; loopback, link-local, private and metadata addresses rejected) at registration and before each notification, with a runtime opt-out for internal deployments.
+
+## Mitigation (before upgrading)
+
+- Restrict entitlement/policy-administration (delegation) privileges to trusted operators.
+- Restrict access to `/ws/1/entitlement/listener` at the reverse proxy / network layer.
+- Apply egress filtering to outbound HTTP from the OpenAM host.
+
+## Credit
+
+Vulnerability independently discovered and responsibly disclosed by Zhixi "Jace" Sun (@manus-use).

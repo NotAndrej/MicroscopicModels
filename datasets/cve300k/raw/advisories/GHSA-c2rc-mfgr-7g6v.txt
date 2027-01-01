@@ -1,0 +1,115 @@
+Glob: Absolute `ignore` pattern silently bypassed when the `root` path contains a literal backslash on POSIX
+
+### Summary
+
+`glob` builds absolute `ignore` matchers by rewriting the resolved `root` path into a glob string and re-parsing it with minimatch. That rewrite unconditionally converts every `\` in the root path to `/`. On POSIX, `\` is a valid filename character, so a root path containing one is rewritten to a different path. The ignore matcher is compiled for the rewritten path and never matches the real path, so the exclusion is silently dropped and files the caller explicitly excluded are returned.
+
+### Details
+
+Affected component: the `Ignore` class used for the `ignore` option, `src/ignore.ts` (glob 15.0.2).
+
+`src/ignore.ts:86-90` resolves the root and normalizes it before escaping:
+
+```ts
+const slashRoot = cwd?.resolve(root ?? '/').fullpath() ?? '/'
+this.slashRoot = escape(
+  slashRoot.replace(/\\/g, '/').replace(/\/$/, ''),
+  { magicalBraces: true, windowsPathsNoEscape },
+)
+```
+
+`src/ignore.ts:127-132` then composes the absolute matcher from that string, and `src/ignore.ts:168-175` matches it against `Path#fullpath()`:
+
+```ts
+const glob =
+  p.root() === '/' ?
+    `${this.slashRoot}/${p.rest()?.globString() ?? ''}`
+  : p.globString()
+const m = new Minimatch(glob, this.mmopts)
+```
+```ts
+const fullpaths = `${fullpath}/`
+for (const m of this.absolute) {
+  if (m.match(fullpath) || m.match(fullpaths)) return true
+}
+```
+
+The `.replace(/\\/g, '/')` is valid on Windows, where `\` is a path separator, but it is applied on every platform. On POSIX a backslash is an ordinary filename character, so `/tmp/a\b` becomes `/tmp/a/b` in `slashRoot`. `Path#fullpath()` for the walked files still contains the literal `\`, so the composed matcher cannot match and the rule is discarded.
+
+The walk itself is unaffected: `src/processor.ts:231-236` starts absolute patterns with `t.resolve(this.opts.root)`, i.e. real path resolution. Only the ignore path is rewritten. This is why the pattern still finds the file while the ignore rule stops excluding it.
+
+Trigger: the caller sets the `root` option (absolute or relative; `root: ''` also resolves through `cwd`) and the resolved path contains a literal backslash somewhere in its name or an ancestor directory. Without `root`, a leading `/` in an ignore pattern is anchored at `/`, so a backslash in `cwd` alone does not trigger this path.
+
+The defect is independent of `windowsPathsNoEscape`/`allowWindowsEscape`, `noext`, `nobrace` and `magicalBraces`; it reproduces in all 16 `windowsPathsNoEscape` x `noext` x `nobrace` x `magicalBraces` combinations tested, with both the bundled default entry point (`dist/*/index.min.js`) and `glob/raw`, and with minimatch 11.0.10 and 11.0.11.
+
+It is distinct from GHSA-c6wh-w8c3-cv3g (brace expansion of the root in default mode) and GHSA-hp5p-9wvv-f553 (brace expansion of the root in `windowsPathsNoEscape` mode with the bundled minimatch). Here the root is never a glob; the separator rewrite alone points the matcher at a different literal path in every option combination.
+
+The normalization should only be applied on `win32` (for example, gate the `replace` on `platform === 'win32'` or use a POSIX path representation), and a regression test should cover a POSIX root whose name contains `\`.
+
+### Proof of concept
+
+Environment used: Linux x86_64 (WSL2), Node.js 22.23.5, `glob@15.0.2`, `minimatch@11.0.11`.
+
+```sh
+mkdir glob-poc && cd glob-poc
+npm init -y
+npm install glob@15.0.2
+```
+
+`poc.mjs`:
+
+```js
+import { globSync } from 'glob'
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+const base = join(tmpdir(), 'glob-root-backslash')
+rmSync(base, { recursive: true, force: true })
+
+function setup(name) {
+  const root = join(base, name)
+  mkdirSync(join(root, 'private'), { recursive: true })
+  writeFileSync(join(root, 'keep.txt'), 'ok')
+  writeFileSync(join(root, 'skip.log'), 'secret')             // must never be returned
+  writeFileSync(join(root, 'private', 'token.txt'), 'secret') // must never be returned
+  return root
+}
+
+const safe = setup('safe')
+const tricky = setup('a\\b') // POSIX directory name containing one literal backslash
+
+for (const [label, root] of [['safe     ', safe], ['backslash', tricky]]) {
+  const files = globSync('**/*', {
+    cwd: root,
+    root,
+    ignore: ['/skip.log', '/private/**'],
+  })
+  console.log(label, JSON.stringify(files))
+}
+```
+
+Run:
+
+```sh
+node poc.mjs
+```
+
+Observed output on glob 15.0.2:
+
+```
+safe      ["keep.txt"]
+backslash ["keep.txt","private","skip.log","private/token.txt"]
+```
+
+Expected secure behaviour: both lines return only `["keep.txt"]`. The `safe` directory is the control; giving the second directory any name without a backslash produces the same `["keep.txt"]` result.
+
+The relative ignore pattern `private/**` still excludes the directory on the backslash root, confirming that the walk resolves the real path and that only the root-anchored absolute matcher is broken.
+
+The same result is produced by `glob()` (async), by `glob/raw`, and on glob 14.0.0, 14.0.5 and 14.0.8 as well as 15.0.0, 15.0.1 and 15.0.2.
+
+### Impact
+
+A caller uses `root` to anchor `/`-prefixed ignore rules at a chosen directory, for example to exclude `.env`, credentials, lockfiles, or private build output before packaging, archiving, uploading or deleting files. When the resolved root path contains a literal backslash, every such absolute rule is silently dropped.
+
+An attacker who can influence that directory name — an extracted archive's top-level directory, a tenant/project/upload directory, or a checkout directory on POSIX — can cause the application to receive files and directory trees that it explicitly excluded. The demonstrated impact is disclosure of excluded files to the calling application and, through it, to whatever packaging or upload step consumes the result. No code execution, privilege escalation or cross-tenant access is claimed. The affected configuration requires the caller to use the `root` option together with absolute `ignore` patterns.

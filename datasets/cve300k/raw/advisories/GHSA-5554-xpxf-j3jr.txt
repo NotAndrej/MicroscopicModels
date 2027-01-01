@@ -1,0 +1,79 @@
+Mongoose: sanitizeProjection does not strip projection expressions, allowing field values to be read under other keys
+
+### Summary
+
+Mongoose's `sanitizeProjection` option is meant to make untrusted query projections safe by converting projection values to numbers. In Mongoose 5.13 through 7.x it only converted values that were **strings**. Projection values that are objects or arrays are aggregation expressions in MongoDB 4.4+, and they were passed to MongoDB unchanged. As a result, an attacker who controls projection values can still:
+
+- copy any field's value into another key, for example `{ name: { $concat: ['$password'] } }` or `{ name: ['$$ROOT'] }`
+- read index or sort key values with `$meta: 'indexKey'` or `$meta: 'sortKey'`
+- run server-side JavaScript with `$function`, if the MongoDB server has server-side JavaScript enabled, which is the default
+
+Separately, if casting an `$elemMatch` projection failed, Mongoose silently dropped the **entire** projection. The query then returned every field, including fields with schema-level `select: false`. This happens with or without `sanitizeProjection`.
+
+### Details
+
+### 1. Expressions pass through `sanitizeProjection`
+
+```javascript
+mongoose.set('sanitizeProjection', true);
+
+const User = mongoose.model('User', new Schema({
+  name: String,
+  password: { type: String, select: false }
+}));
+
+// Strings are converted to `1`, as documented: `name` is returned as-is
+await User.findOne().select({ name: '$password' });
+
+// But object and array expressions are not
+await User.findOne().select({ name: { $concat: ['$password'] } }); // { name: '<password hash>' }
+await User.findOne().select({ name: ['$$ROOT'] });                 // { name: [<entire document>] }
+await User.findOne().select({ name: { $function: { body: 'function(p) { return p; }', args: ['$password'], lang: 'js' } } });
+```
+
+This defeats the pattern of letting users choose which fields to return from an allowlist of keys while relying on `sanitizeProjection` to neutralize the values. It also gets around application-level output filtering, like `toJSON()` transforms that delete `password`, because the secret comes back under a different key.
+
+Other expression forms that also passed through:
+
+- `$slice` with an expression argument, like `{ tags: { $slice: ['$otherArray', 1] } }`
+- nested objects, like `{ profile: { bio: '$password' } }`
+- `$meta` values other than `textScore`, like `{ name: { $meta: 'sortKey' } }` combined with `sort({ password: 1 })`
+
+### 2. `$elemMatch` cast errors drop the whole projection
+
+```javascript
+await User.findOne().select({ name: { x: 1, $elemMatch: { $eq: 'test' } } });
+// { name: 'test', password: '<password hash>', ... }
+```
+
+`Query#_castFields()` returned the cast error instead of throwing it. `_optionsForExec()` then stored that error as the query's projection, and `_fieldsForExec()` ignored it, so no projection was sent to MongoDB. Every field came back, including fields excluded with `select: false`.
+
+### Proof of concept
+
+```javascript
+mongoose.set('sanitizeProjection', true);
+
+const User = mongoose.model('User', new Schema({
+  name: String,
+  password: { type: String, select: false }
+}));
+
+// Strings are converted to `1`, as documented: `name` is returned as-is
+await User.findOne().select({ name: '$password' });
+
+// But object and array expressions are not
+await User.findOne().select({ name: { $concat: ['$password'] } }); // { name: '<password hash>' }
+await User.findOne().select({ name: ['$$ROOT'] });                 // { name: [<entire document>] }
+await User.findOne().select({ name: { $function: { body: 'function(p) { return p; }', args: ['$password'], lang: 'js' } } });
+
+await User.findOne().select({ name: { x: 1, $elemMatch: { $eq: 'test' } } });
+// { name: 'test', password: '<password hash>', ... }
+```
+
+### Impact
+
+Applications are affected if they pass user-controlled data into `select()`, `find(filter, projection)`, or the `projection` option, and rely on `sanitizeProjection` to make it safe. An attacker can read any field of the matched documents, including fields the application meant to hide. If server-side JavaScript is enabled, the attacker can also run arbitrary JavaScript in the MongoDB server's query engine; for example, a long-running function can consume server CPU until `maxTimeMS` or the operation is killed.
+
+The `$elemMatch` issue affects any application that passes a user-controlled `$elemMatch` projection, whether or not it uses `sanitizeProjection`.
+
+**Note:** in Mongoose 6 and 7, `sanitizeProjection` does **not** prevent including fields deselected with `select: false`, for example with `select('+password')` or `select({ password: 1 })`. That protection was added in Mongoose 8.5.0 and is out of scope for this advisory.

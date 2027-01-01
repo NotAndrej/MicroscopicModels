@@ -1,0 +1,17 @@
+Symfony: NoPrivateNetworkHttpClient Does Not Pin the Checked IP of Cached Hosts, Letting DNS Rebinding Enumerate Internal Ports: Incomplete Fix for CVE-2024-50342
+
+### Description
+
+`NoPrivateNetworkHttpClient` resolves the host of each request and checks the IP before connecting. To make the decorated client connect to that same IP, it passes the IP with the `resolve` option. It also caches the IP of each host. But it passed the IP with `resolve` only when it resolved a host for the first time. On the next requests to the same host, the decorated client resolved the host again by itself.
+
+An attacker who controls the DNS of a host can use DNS rebinding. The first lookup then returns a public IP and the next ones a private IP. When an application sends several requests to that host through the same client, the later requests connect to the private IP. This happens for example when an application fetches several URLs of a repository provided by a user. The check of the `primary_ip` in the `on_progress` callback still aborts the request before anything is sent. But the connection is made, and the error differs depending on whether the port is open or closed. This allows enumerating internal hosts and ports, like CVE-2024-50342.
+
+### Resolution
+
+`NoPrivateNetworkHttpClient` now passes the IP with the `resolve` option for cached hosts too, so that every request connects to the IP that was checked.
+
+The patch for this issue is available [here](https://github.com/symfony/symfony/commit/ab084826b2b5db8d0b91af635fe2b5e1c4f699f9) for branch 5.4 (and forward-ported to 6.4, 7.4, 8.1 and 8.2).
+
+### Credits
+
+Symfony would like to thank [Eirik Stanghelle Morland](https://github.com/eiriksm) from Packagist for reporting the issue and Nicolas Grekas for providing the fix.

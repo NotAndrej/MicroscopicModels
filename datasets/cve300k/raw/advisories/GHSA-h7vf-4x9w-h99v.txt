@@ -1,0 +1,62 @@
+oras-go: Blind SSRF via unvalidated Link header URL in pagination allows internal network probing
+
+## Summary
+
+oras-go's pagination helper `parseLink()` in `registry/remote/utils.go` follows the `Link` response header from a registry without validating the URL's host or scheme. When a malicious registry returns a `Link` header containing an absolute URL pointing to an arbitrary host (e.g., a cloud metadata endpoint), the client makes GET requests to that host from the victim's network.
+
+This affects all pagination-based listing operations: Tags, Referrers, and Repositories (catalog).
+
+## Root Cause
+
+`parseLink()` at `registry/remote/utils.go:54` calls `resp.Request.URL.Parse(link)` which, for absolute URLs, returns the absolute URL unchanged. The result is passed directly to the next pagination loop iteration where `http.NewRequestWithContext()` creates a GET request to the attacker-specified URL. No host comparison, scheme validation, or IP filtering exists between `parseLink` output and the HTTP request.
+
+## Affected Code Paths
+
+- `registry/remote/repository.go:Tags()` calls `parseLink()` for next page URL
+- `registry/remote/repository.go:Referrers()` calls `parseLink()` for next page URL
+- `registry/remote/registry.go:Repositories()` calls `parseLink()` for next page URL
+
+## Impact
+
+**Blind SSRF from the victim's network.** A malicious registry operator can force any oras-go client that lists tags, referrers, or repositories to issue GET requests to arbitrary internal endpoints:
+
+- Cloud instance metadata endpoints for service discovery and IAM role enumeration
+- Internal HTTP services for port scanning and triggering side effects
+- If the victim's credential store maps credentials for the SSRF target host, those credentials are attached to the request (auth.Client looks up creds by request host)
+
+The attacker cannot read the response body (it's parsed as JSON and fails), making this a blind SSRF. However, timing and error differences can confirm internal service existence.
+
+## Attack Chain
+
+1. Victim calls `repo.Tags()` / `repo.Referrers()` / `registry.Repositories()` against attacker-controlled registry
+2. Registry returns a valid first page + malicious Link header pointing to an internal endpoint
+3. `parseLink()` extracts the absolute URL with zero validation
+4. Pagination loop makes GET request to the internal endpoint from victim's network
+
+## PoC
+
+<details>
+<summary>Expand PoC</summary>
+
+```go
+// Malicious registry handler for /v2/repo/tags/list:
+func handler(w http.ResponseWriter, r *http.Request) {
+    // Link header points to cloud metadata or internal service
+    w.Header().Set("Link", `<http://internal-service:8080/admin>; rel="next"`)
+    w.Header().Set("Content-Type", "application/json")
+    json.NewEncoder(w).Encode(map[string][]string{"tags": {"v1"}})
+}
+
+// Victim code:
+repo, _ := remote.NewRepository("attacker-registry.io/repo")
+repo.Tags(ctx, "", func(tags []string) error { return nil })
+// Result: GET http://internal-service:8080/admin is made from victim's network
+```
+
+</details>
+
+## Suggested Fix
+
+Validate that the URL returned by `parseLink()` has the same host and scheme as the original request before using it for the next pagination request. Reject cross-host or scheme-downgrade URLs.
+
+Reported by **zx (Jace)**

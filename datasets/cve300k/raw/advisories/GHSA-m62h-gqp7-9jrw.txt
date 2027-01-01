@@ -1,0 +1,58 @@
+DevGuard may allow adding arbitrary users to an organization without their consent
+
+### Impact
+
+The organization “change role” endpoint grants a role to any user ID passed in the
+URL path without verifying that the user was ever invited to, or is already a member
+of, the organization:
+
+```
+PUT /api/v1/organizations/{org}/members/{userID}
+```
+
+
+`OrgController.ChangeRole` (controllers/org_controller.go:282-316) immediately revokes
+and (re)grants the role for the supplied `userID`. It never checks for an existing
+invitation or membership. The legitimate join flow (`AcceptInvitation`,
+controllers/org_controller.go:212) requires the invited user to authenticate and to
+match the invitation email before any role is granted — this endpoint bypasses that.
+
+A user ID of an unrelated person can be obtained from readable members listing of a
+public organization and then added to the attacker's own organization. The application
+responds `200 OK` with no confirmation from, or notification to, the affected user. The
+victim subsequently sees the attacker's organization in their overview and is listed as
+a regular member.
+
+**Who is impacted:** Any DevGuard deployment. Any account with organization-admin
+rights on any organization (including one the attacker created) can add arbitrary
+external users to that organization without their knowledge or consent.
+
+### Preconditions
+- The attacker has organization-admin rights on an organization.
+- The attacker knows the target user's ID (e.g. obtained from readable members
+  endpoint).
+
+### Patches
+
+> _To be completed._
+
+- Require that the target user has a pending invitation or an existing membership before
+  a role can be assigned at organization level — mirror the `utils.Contains(members, userID)`
+  check already present on project (controllers/project_controller.go:232-234) and asset
+  (controllers/asset_controller.go:536-538) level.
+
+### Workarounds
+
+None.
+
+### Related
+
+- Affected source: `controllers/org_controller.go:282-316` (`ChangeRole`)
+- Compare: `controllers/org_controller.go:180-233` (`AcceptInvitation`, email-match precondition)
+- Compare: `controllers/project_controller.go:232-234`, `controllers/asset_controller.go:536-538`
+
+Fixed by: https://github.com/l3montree-dev/devguard/commit/9e515a361a1f225e637df029019dd0a9e7a175c2
+
+### Credit
+
+A huge thank you to [Laokoon Security](https://laokoon-security.com/) for finding and responsibly reporting this vulnerability as part of a joint penetration test!

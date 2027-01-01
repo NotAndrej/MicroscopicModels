@@ -1,0 +1,42 @@
+Forge: pem.decode() reads a different PEM message than other parsers
+
+### Summary
+For some PEM strings with more than one message or body, `pem.decode()` skipped the first message and returned a later one with the same label, while OpenSSL and Node.js read the first one. An application that checks a certificate or CSR with node-forge and then passes the same PEM string to another parser can use one that was not checked. Fixed in node-forge 1.5.0.
+
+### Details
+There were three cases:
+
+- The optional headers of a message could extend past its END line. With a complete first message, then a blank line, another body and an END line, the whole first message was read as headers of the second body.
+- A message without an END line before the next BEGIN line was skipped.
+- A message with an invalid character was skipped, for example a control character at the end of a line, which OpenSSL and Node.js ignore.
+
+All functions that read PEM use `pem.decode()`, such as `pki.certificateFromPem()` and `pki.certificationRequestFromPem()`. node-forge's own checks, such as signature verification, are correct for the message it returns.
+
+With the fix, a message ends at its first matching END line, and a BEGIN line that follows another one with no END line between them, or a message with an invalid character, is an error.
+
+### Patches
+Fixed in node-forge 1.5.0.
+
+### Workarounds
+Pass on the object that was checked, encoded again with node-forge (for example with `pki.certificateToPem()` or `pki.certificationRequestToPem()`), instead of the original PEM string.
+
+### Related
+- RFC 7468 (Textual Encodings of PKIX, PKCS, and CMS Structures): https://www.rfc-editor.org/rfc/rfc7468
+
+### Proof of concept
+    -----BEGIN CERTIFICATE REQUEST-----
+    (CSR for admin.test)
+    -----END CERTIFICATE REQUEST-----
+
+    (CSR for user.test)
+    -----END CERTIFICATE REQUEST-----
+
+node-forge 1.4.5 reads and verifies the CSR for user.test. `openssl x509 -req` issues a certificate for admin.test from the same file.
+
+The submitted PoC is in tests/pocs/ghsa-2c5r-wgj8-9fr5.js. Regression tests are in tests/unit/pem.js ("GHSA-2c5r-wgj8-9fr5 message end checks").
+
+### Impact
+Only applications that parse the same untrusted PEM string with both node-forge and another parser are affected, for example a service that checks a CSR with node-forge and signs the original file with OpenSSL. No affected application is known.
+
+### Credit
+Reported by Stephan Lipp (@sphl, Ada Logics), found with Anthropic's Claude as vulnerability ANT-2026-9GC21KRQ.

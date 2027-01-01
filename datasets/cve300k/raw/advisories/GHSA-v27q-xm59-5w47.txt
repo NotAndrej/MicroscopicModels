@@ -1,0 +1,26 @@
+Forge: Certificates can be issued for a different name if a name has characters above 0xFF
+
+### Summary
+If a subject, issuer or alternative name had a character above 0xFF, node-forge wrote only the low byte of that character to a certificate. For example, a certificate for "adm\u0169n" was issued for "admin". Fixed in node-forge 1.4.6.
+
+### Details
+`cert.setSubject()` and `cert.setIssuer()` write a value without a `valueTagClass` as a PrintableString, with one byte per character. The value was not checked, so the high bits of a character above 0xFF were lost. The same applied to DNS names, e-mail addresses and URIs in the subjectAltName, issuerAltName and cRLDistributionPoints extensions.
+
+Depending on the position of the character, the signature of the certificate was valid for the changed name.
+
+With the fix, subject and issuer values with such characters are written as UTF8Strings. In alternative names, they are encoded as UTF-8. These names never become other ASCII names.
+
+### Patches
+Fixed in node-forge 1.4.6.
+
+### Workarounds
+Reject names with characters above 0xFF, or set `valueTagClass` to `forge.asn1.Type.UTF8` for subject values. Convert internationalized domain names to their ASCII form (Punycode).
+
+### Proof of concept
+The submitted PoC is in tests/pocs/ghsa-v27q-xm59-5w47.js. Regression tests are in tests/unit/x509.js ("names with characters above 0xFF").
+
+### Impact
+Applications that issue certificates with node-forge are affected if they take names from others, check them, and allow characters above 0xFF. An attacker could get a certificate for a name that the application would have refused. Applications that only verify certificates are not affected.
+
+### Credit
+Reported by Stephan Lipp (@sphl, Ada Logics), found with Anthropic's Claude as vulnerability ANT-2026-TPZ13JW4.

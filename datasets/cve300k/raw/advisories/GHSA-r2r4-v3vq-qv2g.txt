@@ -1,0 +1,52 @@
+AdminNeo: X-Forwarded-Prefix open redirect
+
+## Summary
+
+AdminNeo's reverse-proxy support prepends the client-supplied `X-Forwarded-Prefix` header to `$_SERVER["REQUEST_URI"]` on every request, with no configuration gate and no validation. Because `REQUEST_URI` always begins with `/`, an attacker header like `X-Forwarded-Prefix: https://evil.example` yields a fully attacker-controlled absolute URL that then flows into `Location:` redirects, the `Set-Cookie` path attribute, and self-referential links AdminNeo emits.
+
+Originally reported by @Infinit3i in Adminer: https://github.com/vrana/adminer/security/advisories/GHSA-8478-xrj3-h9c2
+
+## Severity
+
+Medium. Authenticated open redirect (state-changing table/edit POSTs), plus unauthenticated control of the session-cookie `path` attribute and of self-referential URLs, from a single spoofable request header. The header is honored even when AdminNeo is not behind a reverse proxy.
+
+## Root Cause
+
+`admin/include/bootstrap.inc.php:50-52`:
+```php
+if ($_SERVER["HTTP_X_FORWARDED_PREFIX"]) {
+    $_SERVER["REQUEST_URI"] = $_SERVER["HTTP_X_FORWARDED_PREFIX"] . $_SERVER["REQUEST_URI"];
+}
+```
+There is no check that the request actually came through a trusted proxy and no restriction on the prefix value. The poisoned `REQUEST_URI` then reaches:
+- `admin/edit.inc.php:18` — `$location = $_SERVER["REQUEST_URI"]` (insert-and-continue flow), passed unfiltered through `queries_redirect()` → `query_redirect()` → `redirect()` → `header("Location: $location")` (`admin/include/functions.inc.php:563`).
+- `cookie_path()` — `admin/include/functions.inc.php:409`, used for the session cookie (`bootstrap.inc.php:61`) and all `Set-Cookie` paths.
+- `admin/select.inc.php:362` — the "Modify" link is built directly from `$_SERVER["REQUEST_URI"]`.
+
+Most other self-referential links go through `ME`/`BASE_URL`, which are built via `relative_uri()` (`admin/include/functions.inc.php:667-669`) and already strip everything up to the last `/` before the query string — those are not affected.
+
+## Impact
+
+- **Open redirect:** an authenticated state-changing POST (e.g. truncate/analyze/optimize in `db.inc.php`) returns `Location: https://evil.example/...`, sending the operator off-site after the action.
+- **Session-cookie path control (pre-auth):** the attacker sets the `path=` attribute of `neo_sid`, enabling cookie-scoping tricks on shared hosts.
+- **Self-URL poisoning:** links and form targets built from the poisoned URI point at the attacker's prefix on the rendered page.
+- CR/LF cannot be injected (PHP's `header()` strips them), so this is not header splitting or XSS.
+
+## Reproduction Steps
+
+1. Log in to AdminNeo against any database.
+2. Open a table's edit/insert form (`?db=...&edit=<table>`) and submit an insert with `insert=1` (Save and continue editing) while sending the header `X-Forwarded-Prefix: https://evil.example`.
+   - Observed: `Location: https://evil.example/admin/?db=...&edit=<table>`.
+3. Send any request with `X-Forwarded-Prefix: https://evil.example` and inspect the `Set-Cookie` response header.
+   - Observed: `Set-Cookie: neo_sid=...; path=https://evil.example/admin/`.
+
+## Patch Recommendation
+
+- Only honor `X-Forwarded-Prefix` when the request originates from a configured trusted proxy (explicit opt-in setting), matching how frameworks gate `X-Forwarded-*`.
+- Require the prefix to be a path (must start with `/`, no scheme/authority) and reject anything containing `://` or a leading `//`.
+
+## Affected Files
+
+- `admin/include/bootstrap.inc.php:50-52`
+- `admin/include/functions.inc.php:409` (`cookie_path`), `:552-566` (`redirect`)
+- `admin/edit.inc.php:18`, `admin/select.inc.php:362`

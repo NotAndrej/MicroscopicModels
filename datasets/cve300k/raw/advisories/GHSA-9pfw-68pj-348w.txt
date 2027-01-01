@@ -1,0 +1,37 @@
+node-tar: PAX record key with leading whitespace is honored by GNU tar but ignored by node-tar, causing an entry-name differential
+
+## Summary
+node-tar matches PAX record keys with an exact `switch(k)` after stripping only a `SCHILY.(dev|ino|nlink)` prefix; it never trims surrounding whitespace. A record `19  path=LEADSPACE\n` (key = `" path"`, leading space) matches no `case` and is ignored, so node-tar (and Python `tarfile`) fall back to the ustar name, while GNU tar 1.35 trims the keyword and applies `LEADSPACE`. This is a clean entry-name differential between node-tar and GNU tar.
+
+## Root Cause
+`src/pax.ts` `parseKVLine`: `const k = r.replace(/^SCHILY\.(dev|ino|nlink)/, '$1')` then `switch (k) { case 'path': ... }`. With a leading space the key is `" path"`, which matches no case, so the record is dropped and `set` is unchanged. Verified present on the latest release (v8.1.2).
+
+## Impact
+Interpretation differential (CWE-436) between node-tar and GNU tar. A GNU-tar-based component writes `LEADSPACE`; a node-tar/Python scanner records the ustar name `hdrname`. Affects a node-tar/Python-scanner <-> GNU-extractor pipeline. Unauthenticated — the victim parses an untrusted tar.
+
+## Proof of Concept
+```
+PAX record bytes = "19  path=LEADSPACE\n" (key = " path", one leading space), then ustar file 'hdrname':
+node-tar : hdrname     GNU 1.35 : LEADSPACE (clean, rc=0)     Python : hdrname     (all clean)
+```
+
+## Attack Chain
+1. **Entry:** PAX `x` header whose body is `19  path=LEADSPACE\n`; then ustar file `hdrname`; end. Unauthenticated.
+   - Guard: none at entry.
+2. **Check:** `pax.ts` `line.split('=')` -> `k = " path"`; `k.replace(/^SCHILY.../)` unchanged; `switch(" path")` has no matching case.
+   - `" path" !== "path"` -> record dropped, `set` unchanged.
+3. **Processing:** no PAX path -> `header.ts:109` uses the ustar name -> path=`hdrname`. Python also ignores the leading-space key; GNU trims it and applies `LEADSPACE`.
+4. **Sink:** node-tar entry path=`hdrname` (Python identical). GNU path=`LEADSPACE`.
+5. **Impact:** name smuggling vs a GNU extractor; a node-tar/Python scanner records a different name than the GNU extractor writes.
+
+## Bypass Evidence
+On-disk reproduction vs GNU tar 1.35 and Python 3.14.7. PAX record bytes verified = `19  path=LEADSPACE\n`. node-tar and Python read `hdrname`; GNU reads `LEADSPACE`, all clean.
+
+## Affected Versions
+`<= 8.1.2` (latest release; code present and unfixed on v8.1.2).
+
+## Suggested Fix
+Reject PAX records whose key has leading/trailing whitespace (treat as a malformed record and warn), or trim the key before the `switch` only if GNU-compatible behavior is intended — but do so consistently so node-tar does not silently diverge.
+
+---
+Reported by **zx (Jace)** — GitHub: @manus-use

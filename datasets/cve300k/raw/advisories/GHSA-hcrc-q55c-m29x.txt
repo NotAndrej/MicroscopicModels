@@ -1,0 +1,25 @@
+Vaadin Flow allows Content-Disposition parameter injection through download filenames
+
+### Summary
+
+`DownloadEvent.setFileName(String)` writes the download file name into the `Content-Disposition` header without escaping it. For a pure US-ASCII name the header is built as `attachment; filename="<name>"` with the name inserted verbatim, so a double quote in the name closes the quoted string early and the rest is read by the browser as further header parameters. RFC 6266, through the quoted-string rule of RFC 7230, requires `"` and `\` to be escaped. The `inline(String)` variant, present from Vaadin 25.0, has the same defect.
+
+### Impact
+
+Only applications that pass a file name they did not generate themselves to `setFileName` or `inline` are affected. The case that occurs in practice is re-serving a file under the name a user uploaded it with.
+
+An attacker who can get such a name into the application adds a `filename*` parameter of their own. Browsers prefer `filename*` over `filename`, so the file is saved under the attacker's name and extension, which defeats a file name or extension restriction the application believes it is enforcing.
+
+The attacker cannot change the `attachment` or `inline` disposition, because that token comes first in the header, and cannot split the header, because CR and LF in a header value are rejected or stripped by the servlet container.
+
+### Not affected
+
+Vaadin 24.7 and older. The `DownloadEvent` API does not exist there, and a download file name reaches the browser through `StreamResource`, where any `Content-Disposition` the application sets is passed through unchanged.
+
+### Patches
+
+Fixed in Vaadin 24.9.26, 24.10.14, 25.2.13 and 25.3.5, which ship `flow-server` 24.9.31, 24.10.17, 25.2.16 and 25.3.6 or newer. The 24.8, 25.0 and 25.1 lines are out of maintenance and received no fix.
+
+### Workarounds
+
+Reject or escape double quotes, backslashes and control characters in any file name the application did not generate itself, before passing it to `setFileName` or `inline`.

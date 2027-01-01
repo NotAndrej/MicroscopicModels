@@ -1,0 +1,17 @@
+@zereight/mcp-gitlab gitlab_api_request: Project allowlist is silently skipped for any GitLab API path that has no parseable project ID
+
+gitlab_api_request (tools/gitlab-api-request.ts) is gated by an operator-configured per-project allowlist (allowedProjectIds) intended to restrict which GitLab projects this MCP server's caller can reach via arbitrary /api/v4 paths.
+
+assertProjectAllowlist (tools/gitlab-api-request.ts:184-204) calls readProjectIdFromApiRelativePath(relativePath) to extract a project ID from the request path, then checks it against the allowlist via projectAllowed(). But when that extraction returns undefined (line 195-197):
+```
+  if (projectId === undefined) {
+    return;
+  }
+```
+...the function returns immediately with no check performed at all. Any /api/v4 path this helper does not recognize as project-scoped (e.g. group-level endpoints under /groups/..., instance-level/admin endpoints, user-level endpoints, or any future API surface not covered by the parser) bypasses the allowlist entirely, for both the initial request (line 302, executeGitLabApiRequestAsync) and the redirect-revalidation path (line 171-173, assertRedirectedApiPathAllowed, which also returns early when relative.length === 0 or the path doesn't resolve to a recognized project segment).
+
+Impact: an operator who configures allowedProjectIds specifically to confine a caller to a known set of GitLab projects gets no actual confinement for any GitLab API surface outside that one path-shape, even though the tool's own design intent (and its error message at line 201, "Access denied: Project X is not in the allowed project list") implies allowedProjectIds is a real boundary.
+
+Suggested fix: fail closed (deny) when a project ID cannot be extracted from a path, rather than treating 'could not identify a project' as 'allow'; or explicitly enumerate and allowlist the non-project-scoped endpoints this tool intends to expose.
+
+Found via static analysis of the public repository (commit reviewed: current main as of 2026-10-21). Not tested against a live GitLab instance.

@@ -1,0 +1,26 @@
+css-what: Deeply nested selectors overflow the parser call stack
+
+### Impact
+
+Applications that pass untrusted selectors to css-what's `parse()` are affected. `parse()` handled each nested selector-valued pseudo-class, such as `:is()`, `:not()`, `:has()` or `:where()`, with a recursive call. A selector nested a few thousand levels deep exhausts the JavaScript call stack and makes `parse()` throw a `RangeError`; on Node.js with its default stack size, 6,000 levels (under 40 KB) are enough for css-what 8.0.0. If the application does not catch the error, it can fail the request or terminate the process.
+
+### Affected versions
+
+`>= 2.0.0, <= 8.0.0`, except the empty 6.2.0 package. 1.0.0 keeps nested selector arguments as strings and is not affected.
+
+### Patches
+
+Fixed in 8.1.0, which parses nested selectors iteratively.
+
+### Workarounds
+
+Catch errors thrown by `parse()`, and reject untrusted selectors that are longer or more deeply nested than the application needs before parsing them.
+
+### Proof of concept
+
+```js
+import { parse } from "css-what";
+parse(":not(".repeat(10000) + "a" + ")".repeat(10000)); // RangeError
+```
+
+css-what 2.x exports `parse` as the module itself; there, use `import parse from "css-what";`.

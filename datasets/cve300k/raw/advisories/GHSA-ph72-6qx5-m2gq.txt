@@ -1,0 +1,49 @@
+Glob: includeChildMatches:false ignore pattern built from unescaped directory name leaks children and suppresses siblings
+
+## Summary
+In glob 15.0.3, `src/walker.ts` `#matchEmit` builds the internal ignore pattern for `includeChildMatches:false` by interpolating the literal directory name without escaping glob magic:
+
+```ts
+const ign = `${e.relativePosix()}/**`
+this.#ignore.add(ign)
+```
+
+A directory whose name contains glob magic therefore changes the meaning of the ignore pattern.
+
+## Impact (Low)
+- Directories named `a[b]/` and `x{y,z}/`: their children (`child.txt`, `sub/deep.txt`) are still returned even though `includeChildMatches:false` promises no children of matches.
+- Sibling directories `ab/` and `xy/` are suppressed entirely, because `a[b]/**` / `x{y,z}/**` match them.
+- A directory named `!(y)/` produces ignore pattern `!(y)/**`, which suppresses almost all siblings (result is only `["!(y)", "y"]`; `keep1`/`keep2` disappear).
+
+This affects file-enumeration integrity in applications that use `includeChildMatches:false` on trees whose directory names can be attacker-influenced (e.g. extracted archives or uploads): files can be hidden from a scan, or children that should be pruned can be enumerated. Not RCE or path traversal.
+
+## PoC
+```js
+// npm i glob@15.0.3 && node poc.cjs
+const fs=require('fs'),os=require('os'),path=require('path');
+const {globSync}=require('glob');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'glob-poc-'));
+for(const d of ['a[b]','ab','plain','x{y,z}','xy']){
+  fs.mkdirSync(path.join(root,d,'sub'),{recursive:true});
+  fs.writeFileSync(path.join(root,d,'child.txt'),'c');
+  fs.writeFileSync(path.join(root,d,'sub','deep.txt'),'d');
+}
+// Expected: only a[b], ab, plain, x{y,z}, xy
+console.log(globSync('**/*',{cwd:root,includeChildMatches:false}).sort());
+// Actual: children of a[b] and x{y,z} leak; ab and xy suppressed entirely.
+const root2=fs.mkdtempSync(path.join(os.tmpdir(),'glob-poc2-'));
+for(const d of ['!(y)','y','keep1','keep2']){
+  fs.mkdirSync(path.join(root2,d),{recursive:true});
+  fs.writeFileSync(path.join(root2,d,'child.txt'),'c');
+}
+console.log(globSync('**/*',{cwd:root2,includeChildMatches:false}).sort());
+// Actual: only ["!(y)","y"]
+```
+Verified locally against the official npm glob@15.0.3 tarball.
+
+## Suggested fix
+Escape the literal path before appending `/**`, e.g. `escape(e.relativePosix(), {magicalBraces:true})` from minimatch (mind `windowsPathsNoEscape`), the same way `slashRoot` in ignore.ts is already escaped.
+
+## Environment
+- glob 15.0.3 (npm), Node.js, Linux
+- CWE-707: Improper Neutralization of Special Elements

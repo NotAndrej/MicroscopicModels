@@ -1,0 +1,17 @@
+Hono: AWS Lambda adapters put the `Host` header into the request URL without a check, leading to path confusion behind an Application Load Balancer
+
+### Summary
+
+The AWS Lambda adapter joined the `Host` header and the path as text to build the request URL, and did not check the `Host` value. A value such as `x/admin#` changed the path that Hono routes on.
+
+### Details
+
+When the event has no `requestContext.domainName`, the adapter takes the host from the `Host` header. Events from an Application Load Balancer are like this. With `Host: x/admin#`, a request to `/public` got the URL `https://x/admin#/public` and was handled as `/admin`.
+
+The adapters now answer `400` for such a host. The Lambda@Edge adapter had the same code and gets the same fix. Applications behind API Gateway are not affected.
+
+For Hono v4, the fix is in `hono` 4.13.26. `@hono/aws-lambda` and `@hono/lambda-edge` also work with Hono v4.13.9 or later.
+
+### Impact
+
+A client may make Hono route a request with a different path from the one in the request line. This matters when a component in front of the application, such as a path rule of the load balancer, restricts access by path. Middleware inside Hono runs for the changed path, so routes protected by it stay protected.

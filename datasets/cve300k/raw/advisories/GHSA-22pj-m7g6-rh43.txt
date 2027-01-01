@@ -1,0 +1,47 @@
+ShellHub passes untrusted environment variables into SSH sessions
+
+## Summary
+
+ShellHub SSH server is vulnerable to environment variable injection attacks, allowing authenticated users to set dangerous environment variables that can expose sensitive system information and potentially compromise security.
+
+## Vulnerability Details
+
+- **Type:** Environment Variable Injection [CWE-454](https://cwe.mitre.org/data/definitions/454.html)
+- **Impact:** Information Disclosure, Potential System Compromise
+- **Affected Component:** SSH Session Handler
+- **CVSS:** Medium-High (depending on deployment context)
+
+## Description
+
+The SSH server accepts arbitrary environment variables from clients without proper validation or sanitization. This allows attackers to inject dangerous environment variables that can:
+
+1. Expose system internals via `LD_DEBUG=all`
+2. Attempt library injection via `LD_PRELOAD`
+3. Enable debug output that reveals sensitive information
+4. Potentially escalate privileges in certain configurations
+
+## Proof of Concept
+
+An authenticated attacker can inject environment variables during SSH session establishment:
+
+```bash
+$ MYVAR=value ssh sshid@shellhub-server -o SendEnv=MYVAR 'echo $MYVAR'
+value
+```
+
+The server processes these variables and passes them to spawned processes, resulting in information disclosure.
+
+## Evidence
+
+Security testing with [sshamble](https://sshamble.com/) revealed the following vulnerable environment variables are accepted:
+
+- `LD_DEBUG=all` - Exposes dynamic linker operations
+- `LD_PRELOAD=/` - Attempts library preloading
+- `LD_AUDIT=/` - Attempts audit interface loading
+- `GODEBUG=inittrace=1` - Enables Go runtime debugging
+
+## Impact Assessment
+
+- **Information Disclosure:** System paths, library dependencies, internal structure
+- **Attack Surface Expansion:** Debug output may reveal additional vulnerabilities
+- **Compliance Risk:** May violate security standards requiring environment sanitization

@@ -1,0 +1,27 @@
+Tapflow: Unauthenticated relay crash from a truncated multipart upload
+
+### Summary
+A client that can reach the relay port can stop the relay process without signing in, ending every session on it.
+
+### Impact
+Upload handlers listened for errors on the multipart parser but not on each file's stream. A request body that ends inside a file part makes the parser destroy that stream with an error, and Node turns an `'error'` event with no listener into an uncaught exception.
+
+The invitation-accept endpoint takes uploads without a session, so this needs no sign-in. Profile, settings, comments, builds and recordings uploads had the same pattern behind authentication.
+
+The relay listens on all interfaces by default, so anyone on the LAN can reach it, and with a tunnel configured so can anyone on the internet. No data is read or changed. The relay stops until it is restarted, and the crash can be repeated.
+
+The `tapflow` CLI runs this relay (`tapflow start`, `tapflow relay start`), and so does the Docker image.
+
+A related crash through malformed WebSocket frames, fixed in the same release, is tracked separately in GHSA-m7wx-fpvw-c4pp.
+
+### Patches
+Fixed in **0.27.1**: every uploaded file stream now has an `'error'` listener, so a truncated body ends only that request.
+
+### What to do
+Upgrade to 0.27.1: the `tapflow` CLI, `@tapflowio/relay`, or the Docker image `tapflow/tapflow:0.27.1` / `ghcr.io/jo-duchan/tapflow:0.27.1`.
+
+### Workarounds
+Limit who can reach the relay port (firewall, or a reverse proxy on a trusted network) and run it under a supervisor that restarts it. Neither prevents the crash.
+
+### Credits
+Found during an internal review of the relay's connection handling.

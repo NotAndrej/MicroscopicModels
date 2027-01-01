@@ -1,0 +1,36 @@
+Forge: Denial of service in RSA key generation with an even public exponent or an invalid key size
+
+### Summary
+`pki.rsa.generateKeyPair()` did not validate the public exponent `e`. With an even exponent, key generation never finishes and blocks the calling thread at 100% CPU; other invalid exponents (negative, 1, non-integer, strings) loop the same way or return unusable key pairs. Small or non-integer key sizes (`bits`) also loop forever. Fixed in node-forge 1.4.5.
+
+### Details
+`pki.rsa.generateKeyPair()`, `pki.rsa.createKeyPairGenerationState()` and `pki.rsa.stepKeyPairGenerationState()` (`lib/rsa.js`) accepted any value as the public exponent `e`. Only `e = 3` and `e = 65537` can use native key generation; every other value runs the JavaScript implementation, which requires `gcd(p - 1, e) = 1` for each prime. For an even `e` no odd prime satisfies this, so the search restarts forever, synchronously or in the callback and step APIs.
+
+Other invalid values were not rejected either: a non-integer or `Infinity` loops the same way, a negative exponent returns a key pair whose private exponent is 0 (since 1.4.1, GHSA-h6cr-wjv9-3cpp), `e = 1` returns a key pair whose private exponent is 1, and strings or exponents of 2^31 and above were converted incorrectly and returned unusable keys.
+
+RFC 8017, Section 3.1 requires `e` to be an integer of at least 3 that is coprime with λ(n), so it must be odd. GHSA-h6cr-wjv9-3cpp fixed the infinite loop in `BigInteger.modInverse()` for a negative exponent; an even exponent never reaches that code.
+
+The fix requires the exponent to be an odd integer from 3 to 2^32 - 1 (the range Node.js `crypto.generateKeyPair()` accepts) and throws "Invalid RSA public exponent" otherwise, including when a callback is given. An unset or zero exponent still means 65537. Exponents above 2^26 are now converted correctly.
+
+The key size `bits` was not validated either. The JavaScript implementation, which is always used below 256 bits, never finds suitable primes for small sizes (for example below 24 bits with `e = 3`, or below 28 bits with `e = 2^32 - 1`) or for negative or non-integer sizes, and loops forever the same way. The fix requires an integer of at least 256 bits and throws "Invalid RSA modulus size" otherwise. An unset or zero size still means 2048.
+
+### Patches
+Fixed in node-forge 1.4.5.
+
+### Workarounds
+Pass only fixed, valid exponents (65537) and key sizes to key generation, or check caller-supplied values first: the exponent an odd integer `>= 3`, the size an integer `>= 256`.
+
+### Related
+- RFC 8017, Section 3.1 (RSA public key): https://www.rfc-editor.org/rfc/rfc8017#section-3.1
+- GHSA-h6cr-wjv9-3cpp / CVE-2026-118781 (infinite loop with a negative exponent in `modInverse()`, fixed in 1.4.1): https://github.com/digitalbazaar/forge/security/advisories/GHSA-h6cr-wjv9-3cpp
+
+### Proof of concept
+    forge.pki.rsa.generateKeyPair({bits: 512, e: 4});
+    // 1.4.4 and earlier: never returns (100% CPU)
+    // 1.4.5: throws "Invalid RSA public exponent; it must be an odd integer
+    //   from 3 to 2^32 - 1."
+
+The same happens with `e: 2`, `e: 65538` or `e: 3.5`, and with `pki.rsa.createKeyPairGenerationState(512, 4)` followed by `stepKeyPairGenerationState()`, which never completes. The same happens with `{bits: 16}` or `{bits: 200.5}`. Regression tests are in tests/unit/rsa.js ("should reject invalid public exponents", "should reject invalid modulus sizes").
+
+### Impact
+Applications that pass an untrusted value (for example from a form field, API parameter or configuration) as the public exponent or key size to `pki.rsa.generateKeyPair()` or `pki.rsa.createKeyPairGenerationState()` are affected: one request with an even exponent or a tiny key size blocks the process at 100% CPU until it is restarted. Applications that use the default exponent and size, or fixed valid ones, are not affected. Keys parsed from DER, PEM or JWK are not used for key generation and are not affected.

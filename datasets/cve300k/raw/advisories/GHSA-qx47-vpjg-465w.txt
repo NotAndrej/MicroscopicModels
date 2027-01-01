@@ -1,0 +1,29 @@
+domutils: Deeply nested documents make find() and findAll() take quadratic time
+
+### Impact
+
+Applications that search untrusted HTML or XML documents with domutils' `find()` or `findAll()`, or with the helpers built on `find()` (`filter()`, `getElements()`, `getElementsByTagName()`, `getElementsByClassName()` and `getElementsByTagType()`), are affected. These functions kept the child lists still to be searched on a stack that they grew and shrank at its front with `unshift()` and `shift()`, which moves every entry already on it, so searching a deeply nested document took time quadratic in its depth. 100,000 nested `<b>` tags (300 KB) keep `findAll()` busy for about 2 seconds with domutils 4.0.2 on Node.js, blocking the event loop.
+
+### Affected versions
+
+`>= 3.1.0, <= 4.0.2`: `getElementsByClassName()` from 3.2.0, which added it, and the other functions from 3.1.0, which introduced these stacks.
+
+### Patches
+
+Fixed in 4.1.0, which grows and shrinks the stacks at their ends.
+
+### Workarounds
+
+Reject documents nested deeper than the application needs before searching them, or run the search in a worker that is terminated after a time limit.
+
+### Proof of concept
+
+```js
+import { parseDocument } from "htmlparser2";
+import { findAll } from "domutils";
+
+const doc = parseDocument("<b>".repeat(100_000));
+console.time("findAll");
+findAll(() => false, doc.children); // about 2 s with domutils 4.0.2
+console.timeEnd("findAll");
+```

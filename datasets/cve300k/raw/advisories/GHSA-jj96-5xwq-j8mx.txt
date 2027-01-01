@@ -1,0 +1,29 @@
+Tapflow: Authenticated users can exhaust relay disk space through unbounded recording uploads
+
+### Summary
+
+Any signed-in user, including a Viewer, can upload recordings of unlimited size to the relay, and no upload route checks the free space left on the data volume. Repeated uploads can fill the volume that also holds the SQLite database, after which writes such as creating an app or uploading a recording fail until the files are removed. Severity is Moderate: an account is required, reads and sign-in keep working, and deleting the files restores service without a restart.
+
+### Details
+
+POST /api/v1/recordings/upload is handled by handleUploadRecording (packages/relay/src/api/recordings.ts:16-60 in v0.32.0). It only requires authentication, so every role, Viewer included, can reach it. It creates its Busboy parser without limits, unlike every other upload route (builds 500 MB, comment attachments 5 MB, avatars 2 MB), and hands each file stream to pipeUpload (packages/relay/src/lib/uploads.ts:27-48), which writes it to disk without counting bytes.
+
+Recordings are stored under <TAPFLOW_DATA_DIR>/recordings, and tapflow.db lives in the same data directory (packages/relay/src/server.ts). In a default deployment both share one filesystem. Nothing on any upload path reserves space for the database, so a full volume makes SQLite writes fail with SqliteError: database or disk is full.
+
+Recordings expire after 72 hours, so the purge frees the space eventually, but nothing stops uploads before then.
+
+### Proof of concept
+
+Reported against v0.32.0 (414bd991703c2a46d744b3654cadb05df81e0571), Node.js 22, with TAPFLOW_DATA_DIR on a 128 MiB ext4 filesystem (about 117 MB free).
+
+1. Sign in as a Viewer. A build upload from this account returns 403 Viewers have read-only access.
+2. From the same Viewer, POST /api/v1/recordings/upload a 12 MiB multipart file. It returns 200 and occupies 12,582,912 bytes on disk.
+3. Repeat with files sized to the remaining space until the filesystem reports 100% use. Every upload returns 200.
+4. As an Admin, create an app. It returns 500, and the relay logs SqliteError: database or disk is full. A further 64 KiB recording upload returns 500 Write failed.
+5. Read routes and a fresh sign-in still return 200. After the uploaded recordings are deleted, app creation returns 201 without a restart.
+
+### Impact
+
+Denial of service (CWE-770, allocation of resources without limits). It affects self-hosted relays where the recordings directory and the database share a volume, which is the default. An attacker needs a valid account of any role, so the exposure is to insiders or holders of a compromised account, not anonymous network clients. Writes fail until space is freed; reads and existing sessions are unaffected.
+
+Workarounds until the patched release: put <TAPFLOW_DATA_DIR>/recordings on its own volume, or cap request bodies for /api/v1/recordings/upload at a reverse proxy.

@@ -1,0 +1,51 @@
+JWTKit: X.509 validation time controlled by unauthenticated JWT payload (certificate expiration bypass)
+
+### Summary
+ X5CVerifier.verifyJWS() decodes ValidationTimePayload.signedDate before verifying the JWS signature and uses it as fixedExpiryValidationTime during X.509 certificate validation.
+
+Since signedDate originates from an unauthenticated payload, an attacker can backdate certificate validation and bypass certificate expiration if they possess the private key of an expired, previously trusted certificate.
+
+### Details
+Affected Code
+* Sources/JWTKit/X5C/X5CVerifier.swift (certificate validation order)
+* Sources/JWTKit/X5C/ValidationTimePayload.swift
+
+The verification flow is:
+1. Parse JWT
+2. Decode payload
+3. Read signedDate
+4. Validate X.509 chain using signedDate
+5. Verify JWS signature
+
+This allows untrusted input to influence a security decision before authentication.
+
+### PoC
+Certificate:
+```
+Not After: 2025-01-01
+Current date: 2026-06-01
+```
+JWT payload:
+```
+{
+  "sub": "attacker",
+  "signedDate": "2024-06-01T12:00:00Z"
+}
+```
+The token is signed today using the expired private key.
+During verification:
+```
+date = payload.signedDate
+
+RFC5280Policy(
+    fixedExpiryValidationTime: date
+)
+```
+The certificate chain is validated against 2024-06-01 instead of the current time, succeeds, and the newly created JWT is accepted.
+
+### Impact
+An attacker with the private key of an expired certificate can generate new JWTs that are accepted by setting signedDate to a time when the certificate was still valid, effectively bypassing certificate expiration.
+
+### Recommendation
+
+Do not derive X.509 validation time from unauthenticated JWT payloads. Validate the certificate chain using the current time (or another trusted source), and only trust signedDate after successful JWS verification.

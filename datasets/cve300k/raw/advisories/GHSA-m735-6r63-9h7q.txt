@@ -1,0 +1,35 @@
+OpenA2A AIM: Delegation verification does not enforce the signed expiry window (expired delegations verify as valid)
+
+### Impact
+
+`verifyDelegation` and `verifyDelegationChain` in `@opena2a/aim-sdk` verified a delegation's Ed25519 signature, delegator-to-key identity binding, and scope narrowing, but never evaluated the delegation's signed `expiresAt` / `createdAt` window. As a result an **expired delegation still verified as valid**, and in a chain a **child delegation could remain valid after its parent had expired**.
+
+Applications relying on delegation verification to authorize agent-to-agent actions treated time-bounded authority as if it never expired. An actor holding a previously-legitimate but now-expired delegation could continue to pass verification indefinitely, and a sub-delegator could issue a child whose lifetime exceeded its parent's. `expiresAt` is part of the signed payload, so it cannot be forged — the flaw is solely that verification did not read it (a missing enforcement step, not a signature weakness).
+
+The production ATX/ATC credential verifiers in the OpenA2A stack (the Go backend, the TypeScript `LocalVerifier`, and the Java SDK) already enforce credential expiry and are **not** affected. This advisory concerns the cross-engine delegation-chain primitive shipped in this npm package.
+
+### Proof of concept
+
+```js
+import { generateKeyPair, createDelegation, verifyDelegation, verifyDelegationChain } from '@opena2a/aim-sdk';
+const root = await generateKeyPair();
+const agent = await generateKeyPair();
+const expired = await createDelegation({
+  delegatorKeyPair: root, delegatePublicKey: agent.publicKey, scopes: ['search'],
+  createdAt: '2026-01-01T00:00:00.000Z', expiresAt: '2026-01-08T00:00:00.000Z',
+});
+await verifyDelegation(expired);                 // <= 1.0.2: true  (expected: false)
+(await verifyDelegationChain([expired])).valid;  // <= 1.0.2: true  (expected: false)
+```
+
+### Patches
+
+Fixed in `@opena2a/aim-sdk@1.0.3`. Verification now enforces temporal validity: it rejects delegations that are expired, that carry a missing/unparseable timestamp, or that have an inverted window (`createdAt` after `expiresAt`), and fails closed in all of those cases. `verifyDelegationChain` evaluates every hop against one shared instant. A new `verifyAt` option supports deterministic and offline verification; `verifyDelegationSignature` exposes the signature-only check for audit use.
+
+### Workarounds
+
+Before upgrading, callers can enforce expiry themselves after verification returns true, e.g. check `new Date(d.expiresAt) > new Date()` for every delegation in the chain and reject any child whose `expiresAt` exceeds its parent's.
+
+### Credit
+
+Reported privately, following SECURITY.md, by Tymofii Pidlisnyi, Agent Passport System (agent-passport.org).

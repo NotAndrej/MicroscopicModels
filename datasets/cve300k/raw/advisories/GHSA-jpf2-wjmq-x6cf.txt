@@ -1,0 +1,40 @@
+MantisBT: Private Bugnote Files Disclosure via Issue Cloning or Bulk Copying
+
+### Summary
+
+A low-privileged user can clone a public issue, copying attachments linked to private notes on the parent issue that they do not have access to. These copied attachments lose their association with the private note and become public.
+
+Hidden parent notes are also copied into the child issue, creating additional metadata leakage through child-issue history, even though the copied private note remains hidden.
+
+### Details
+
+file_copy_attachments() function copies every row from the *bug_file* table belonging to the source issue, and re-inserts each row without the bugnote_id column.
+
+This is a distinct code path from CVE-2026-42071  (Issue [#36985](https://mantisbt.org/bugs/view.php?id=36985), [GHSA-pw5x-2mf9-3xc8](https://github.com/mantisbt/mantisbt/security/advisories/GHSA-pw5x-2mf9-3xc8)).
+
+### Proof of concept
+
+1. Fresh MantisBT 2.28.4 with default configuration.
+2. Create users: 
+    * _attacker_ = REPORTER member of project P; 
+    * _victim_dev_ = DEVELOPER; 
+    * _victim_viewer_ = VIEWER.
+3. Create a public issue in project P (id = 1).
+4. As _victim_dev_, add a PRIVATE bugnote to the issue, with a file attached (assume file_id = 4)
+5. As attacker, request: `GET /file_download.php?file_id=4&type=bug`
+6. Observed: HTTP 403 Access Denied (correct behaviour).
+7. As _attacker_, open `/bug_report_page.php?m_id=1`, tick "copy attachments from parent" and submit
+8. MantisBT creates a new issue (id = 5) with view_state = VS_PUBLIC and copies the attachment with bugnote_id = 0.
+9. As _attacker_, download the new attachment: HTTP 200, body "SECRET-BUGNOTE-ATTACHMENT-9271"
+10. As _victim_viewer_, download the same new attachment: HTTP 200, same content.
+
+### Impact
+
+Information disclosure.
+
+### Credits
+MantisBT thanks the following security researchers for responsibly reporting the vulnerability:
+- Vishal Shukla (@shukla304)
+- Ahmed Mahmoud from Haktrak Networks (@ahmedxmahmoud2)
+- Tang Cheuk Hei (@siunam321) 
+- Tony from EZO Labs Security (https://ezolabs.net)

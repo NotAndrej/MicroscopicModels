@@ -1,0 +1,15 @@
+Netty: Unbounded pre-allocation in RedisArrayAggregator from RESP array length
+
+### Summary
+RedisArrayAggregator pre-allocates ArrayList with initial capacity equal to the RESP array element count declared in an array header. That count is taken from the wire before the corresponding child messages exist. A small malicious header can claim a huge initial capacity.
+
+### Details
+The aggregator starts a new aggregation level when it receives an ArrayHeaderRedisMessage. For positive lengths it pushes AggregateState, whose constructor runs `new ArrayList<>(length)`. No configurable maximum is applied in this handler, and the peer does not need to supply the array elements for the backing array allocation to occur.
+
+In the same pipeline, RedisDecoder enforces RedisConstants.REDIS_MESSAGE_MAX_LENGTH for bulk string lengths but does not apply that cap to array header lengths. Declared array sizes can therefore be extremely large while still passing decoding, and the aggregator immediately attempts Object[] reservation.
+
+io.netty.handler.codec.redis.RedisDecoder#decodeLength
+io.netty.handler.codec.redis.RedisArrayAggregator#decodeRedisArrayHeader
+
+### Impact
+Availability / resource exhaustion via unbounded pre-allocation from untrusted RESP array headers.

@@ -1,0 +1,32 @@
+vulnerability-operator IDOR exposes vulnerability reports via unauthenticated Report Handler
+
+### Summary
+An unauthenticated information-disclosure vulnerability exposes all vulnerability scan reports served by the operator. The /report/ HTTP endpoint mounts a raw http.FileServer over the reports directory (default /reports) with no authentication, authorization, or middleware. Any client that can reach the operator's HTTP port (default 8080) can list and download every JSON vulnerability report, disclosing CVE IDs, affected package names/versions, and container image identifiers for every workload scanned in the cluster.
+
+### Details
+In main.go, the report directory is served directly by Go's standard file server:
+
+- Line 39: http.FileServer(http.Dir(vuln.OperatorConfig.ReportsDir)) builds a handler that recursively serves every file under the configured reports directory (default /reports).
+- Line 43: this handler is registered under /report/ via http.Handle on the default net/http mux, with no wrapping authentication/authorization middleware.
+
+Because http.FileServer also enables directory listing by default, an attacker does not need to know report filenames in advance — they can browse /report/ to enumerate the full set of files and then fetch each one. There is no credential check, session check, or origin restriction anywhere on this path.
+
+The exposed reports contain sensitive security posture data: CVE identifiers, vulnerable package names and versions, and container image references for every scanned workload. This effectively hands an attacker a prioritized map of exploitable weaknesses across the cluster.
+
+### PoC
+Prerequisites: Unauthenticated. The attacker only needs network access to the operator pod on port 8080. In a default Kubernetes cluster with no NetworkPolicies, every pod can reach every other pod, so any workload in the cluster satisfies this — no credentials required.
+```bash
+# 1. Enumerate all files served under /report/
+#    (Go's http.FileServer serves a directory listing by default)
+curl -v 'http://<operator-pod-ip>:8080/report/'
+
+# 2. Download a specific vulnerability report
+curl -o vuln-report.json 'http://<operator-pod-ip>:8080/report/some-report.json'
+
+# The response body contains CVE IDs, affected package names/versions,
+# and container image references for scanned workloads.
+```
+### Impact
+This is a broken access control / sensitive information disclosure vulnerability (CWE-306: Missing Authentication for Critical Function, combined with CWE-548: Exposure of Information Through Directory Listing).
+
+Any deployment of the operator whose HTTP port (default 8080) is reachable by untrusted parties — which, in a default Kubernetes cluster without NetworkPolicies, is every other pod in the cluster.

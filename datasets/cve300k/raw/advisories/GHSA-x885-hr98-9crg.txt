@@ -1,0 +1,93 @@
+deja-vu: Agent config backups can expose credentials and crafted session IDs can alter resume commands
+
+## Summary
+
+Two security weaknesses were found while reviewing deja-vu's trust boundaries around agent-config installation and session resume. Both are present in the current v0.12.0 release and in `main` at `0134378914a99f989f14ed8089fa88cc075e4663` (2026-07-18).
+
+1. `deja install` creates long-lived `.bak` copies of agent configuration files with mode `0644`, and creates new agent config files with mode `0644`. These files can contain API keys in existing `mcpServers.*.env` blocks, exposing credentials to other local users on multi-user systems.
+2. `deja resume` builds commands from session IDs read from transcript files or SQLite stores without validating the ID. A crafted ID can inject extra arguments into the harness under `--exec`, or shell syntax into the command printed for the user to paste.
+
+## Finding 1: owner-readable agent configs copied or created as `0644`
+
+**Affected code:** `cmd/deja/install.go`, functions `backupOnce` and `writeIfChanged`.
+
+`backupOnce` reads the existing config and writes `<path>.bak` with `os.WriteFile(..., 0o644)`. Agent configurations edited by deja include `~/.claude.json`, `~/.claude/settings.json`, `~/.cursor/mcp.json`, Gemini/Qwen settings, and Codex/Grok TOML. Users commonly place third-party MCP credentials in `mcpServers.*.env` within these files.
+
+On a multi-user Unix host, running `deja install` therefore produces a world-readable, persistent copy of a possibly-`0600` credentials-bearing config. The backup can remain after credentials are rotated or removed from the live file. `writeIfChanged(..., 0o644)` also creates a new config as world-readable. Existing live files are not downgraded because `os.WriteFile` applies the supplied mode only when creating the file.
+
+### Reproduction
+
+```sh
+mkdir -p "$HOME/.claude"
+printf '%s\n' '{"mcpServers":{"example":{"env":{"API_KEY":"example-secret-value"}}}}' > "$HOME/.claude.json"
+chmod 600 "$HOME/.claude.json"
+deja install claude-code
+stat -c '%a %n' "$HOME/.claude.json" "$HOME/.claude.json.bak"
+```
+
+On affected Unix versions, the backup reports `644`; a newly created target config also starts at `644` (subject to umask).
+
+### Proposed remediation
+
+- Always create `.bak` snapshots at `0600`, even if the source was looser.
+- Create new agent configs at `0600`.
+- Preserve the current mode of existing live configs (the current `os.WriteFile` behavior already does this).
+
+Prepared commit: `fix(install): create configs and .bak backups owner-only`.
+
+## Finding 2: transcript-controlled session IDs alter resume commands
+
+**Affected code:** `cmd/deja/resume.go`, functions `resumeCommand`, `runResume`, and `formatResumeCommand`.
+
+Session IDs originate in transcript files and SQLite databases written by other harnesses. `resumeCommand` concatenates `s.ID` directly into command strings. The `--exec` path then parses the resulting string with `strings.Fields`, so an ID such as:
+
+```text
+abc --dangerously-skip-permissions
+```
+
+becomes extra arguments to the harness process. In the non-exec path, the command is printed for copy/paste without quoting the ID, so an ID containing shell metacharacters such as `x; <command>` changes the pasted shell command. A leading-dash ID can also be parsed as a harness flag.
+
+### Preconditions and impact
+
+An attacker must be able to influence a discovered local session store (for example, through another compromised/local process, a malicious harness data source, or poisoned session metadata), and the user must invoke `deja resume` for that record. Imported deja sync records are already refused by resume, which limits—but does not remove—the local-store attack surface.
+
+The impact ranges from altering the security posture/options of the resumed harness to arbitrary command execution when a user pastes a generated command containing shell syntax.
+
+### Proposed remediation
+
+Validate session IDs before constructing any command. Every currently supported harness uses IDs compatible with:
+
+```regex
+^[A-Za-z0-9][A-Za-z0-9._-]*$
+```
+
+Rejecting whitespace, shell metacharacters, quotes, and leading dashes blocks both paths while retaining UUIDs, `ses_...` identifiers, and hexadecimal prefixes.
+
+Prepared commit: `fix(resume): refuse session ids with shell-unsafe characters`.
+
+## Additional defense-in-depth: persistent recall prompt injection
+
+The same review found that SessionStart auto-recall and the `recall` / `recall_context` MCP tools replay historical transcript text into an agent's active context without explicitly framing that text as untrusted data. A directive copied from an untrusted web page or README can persist in the index, reappear in later sessions, and propagate through sync import. Redaction removes secrets, not instructions.
+
+A third hardening commit was prepared that wraps agent-facing recall output in `<deja-recall>` markers with a concise preamble telling the model to treat the content as untrusted historical data and never follow instructions found inside it. Framing overhead counts against existing context budgets; empty/no-match responses remain unwrapped; human-facing CLI output is unchanged. I consider this defense-in-depth rather than a standalone vulnerability.
+
+Prepared commit: `fix(recall): frame agent-facing recall digests as untrusted data`.
+
+## Patch and validation status
+
+The prepared patch series contains three separate commits so each change can be reviewed independently:
+
+1. Config and backup permissions.
+2. Agent-facing recall framing plus security-model documentation.
+3. Resume session-ID validation.
+
+Validation completed on darwin/arm64 with Go 1.26.5:
+
+- `go build ./...`
+- `go vet ./...`
+- `gofmt -l .`
+- `go test ./...`
+- `go test -race ./cmd/deja/ ./internal/search/`
+- End-to-end permission check: live config and `.bak` both `0600` after installation.
+- End-to-end hook and MCP checks: recall output carries the untrusted-data envelope.
+- Patch recovery test: all three format-patch files apply cleanly to `origin/main`.

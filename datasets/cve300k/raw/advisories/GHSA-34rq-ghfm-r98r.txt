@@ -1,0 +1,50 @@
+HTML Minifier Next: JSON script minification decodes `\u003C` escapes, allowing payload breakout from `<script>`
+
+### Impact
+
+JSON script content is minified by round-tripping it through `JSON.parse()`/`JSON.stringify()`. `JSON.stringify()` writes `<` and `/` literally, so any `\u003C` escaping in the source is lost.
+
+Frameworks seem to add that escaping (Nuxt, Next.js, and JSON-LD generators) precisely so that a nested `</script>` inside the data cannot terminate the container, and such payloads routinely carry user-supplied content. Removing it lets the payload break out of its `<script>` element and become live DOM—including a second, executing `<script>`. The output still passes HTML validation, so nothing downstream catches it.
+
+Recognized JSON script types are affected: `application/json`, `application/ld+json`, `application/manifest+json`, `application/vnd.geo+json`, `application/problem+json`, `application/merge-patch+json`, `application/json-patch+json`, `importmap`, and `speculationrules`.
+
+Minification is applied automatically, with no option to disable it, so no configuration is required to be affected.
+
+### Repro
+
+Tested with HTML Minifier Next 7.5.1 on Node 24.18.
+
+```js
+import { minify } from 'html-minifier-next'
+
+const html = '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body>'
+  + '<script type="application/json">'
+  + '{"c":"\\u003Cscript>alert(1)\\u003C\\u002Fscript>\\u003Cp>injected\\u003C\\u002Fp>"}'
+  + '</script><p>real</p></body></html>'
+
+console.log(await minify(html, {}))
+```
+
+Expected: the JSON content is left as-is apart from whitespace.
+
+Actual: the escapes are decoded, so the output contains a literal `</script>`:
+
+```html
+<script type="application/json">{"c":"<script>alert(1)</script><p>injected</p>"}</script>
+```
+
+That literal `</script>` ends the script element. Parsing the output confirms two `<p>` elements where the input had one, the second having escaped the payload.
+
+### Patches
+
+Fixed in 7.5.2 by re-escaping after stringifying:
+
+```js
+JSON.stringify(JSON.parse(text)).replace(/</g, '\\u003C')
+```
+
+The parsed value is unchanged (`<` and `\u003C` are the same character to a JSON parser), and payloads without markup come out byte-identical.
+
+### Workarounds
+
+None for affected versions—JSON script minification is unconditional. Upgrade to 7.5.2.

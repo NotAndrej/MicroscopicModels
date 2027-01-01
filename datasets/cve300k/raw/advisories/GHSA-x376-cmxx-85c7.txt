@@ -1,0 +1,25 @@
+python-arango-async: AQL injection via unsanitized filter field names in find, update_match, replace_match and delete_match
+
+### Vendor advisory
+
+**Fixed in python-arango-async 1.2.4.**
+
+Affected: python-arango-async 0.0.1 through 1.2.3. This is the same defect as GHSA-p3g4-mcgr-866r in python-arango (affected 7.6.1 through 8.3.3, fixed in 8.3.4).
+
+### Details
+
+`StandardCollection._build_filter_conditions` in `arangoasync/collection.py` writes each key of the caller's `filters` dict into the AQL query text:
+
+```python
+for k, v in filters.items():
+    field = k if "." in k else f"`{k}`"
+    conditions.append(f"doc.{field} == {self.serializer.dumps(v)}")
+```
+
+A backtick inside a key closes the quoted identifier, and the rest of the key is parsed as AQL. An application that passes untrusted input as a filter field name lets that input rewrite the `FILTER`, which can return every document of the collection (`find`) or update, replace or delete every document (`update_match`, `replace_match`, `delete_match`) with the permissions of the application's database user.
+
+At 1.2.4 every field name is passed as a bind parameter (`doc[@filter_field_N]`, and for dotted keys each part as its own bind parameter), so no caller-supplied key reaches the query text. Dotted keys still resolve nested attributes.
+
+### Remediation
+
+Upgrade to python-arango-async 1.2.4 or later. Until then, do not pass untrusted input as filter field names.

@@ -1,0 +1,51 @@
+HTML Minifier: XSS through content of `noscript`, `noframes`, and `noembed` elements
+
+### Summary
+
+Browsers read the content of `noscript` (with scripting enabled), `noframes`, and `noembed` elements as text that ends at the first matching end tag, even one in an attribute value, comment, script, or style sheet. HTML Minifier processed this content as markup, without regard for such end tags. Harmless input could therefore become output that runs scripts.
+
+### Details
+
+There are two ways this happens:
+
+1. **Decoded end tags.** `decodeEntities`, `minifyCSS`, `minifyJS`, and the minification of `srcdoc` attributes could turn escaped end tags (`&lt;/noscript&gt;`, `\3c/noscript\3e`, `\x3c/noscript>`) into literal ones, which end the element early.
+2. **Removed end tags.** Where a comment, script, or style sheet in the element contains the element’s end tag, browsers end the element there. With `removeComments`, `minifyCSS`, or `minifyJS`, that end tag could be removed, so that a later one, for example in an attribute value, ended the element instead.
+
+Default options are not affected. The `comprehensive` preset is affected by both, the `conservative` preset by the second (through `removeComments`).
+
+### Proof of concept
+
+With `html-minifier@5.6.0`:
+
+```js
+import { minify } from 'html-minifier';
+
+// 1. Decoded end tag
+await minify('<noscript><img alt="&lt;/noscript&gt;&lt;img src=x onerror=alert(1)&gt;"></noscript>', { decodeEntities: true });
+// → <noscript><img alt="</noscript><img src=x onerror=alert(1)>"></noscript>
+
+// 2. Removed end tag
+await minify('<noscript><!-- </noscript> --><p title="</noscript><img src=x onerror=alert(1)>">x</p></noscript>', { removeComments: true });
+// → <noscript><p title="</noscript><img src=x onerror=alert(1)>">x</p></noscript>
+```
+
+In browsers, neither input runs a script, but both outputs do.
+
+### Impact
+
+Pages that put untrusted values into `noscript`, `noframes`, or `noembed` elements, though correctly escaped, may run attacker-controlled scripts once minified (stored or reflected XSS).
+
+### Patches
+
+Fixed in `html-minifier` 5.6.1. End tags of these elements now stay escaped, and where browsers end such an element early, everything from there on is kept as written.
+
+* `html-minifier-next` is deprecated and will not be patched. Please [switch to `html-minifier`](https://meiert.com/blog/html-minifier-next-to-html-minifier/) 5.6.1 or later.
+* `html-minifier-terser` is affected in all versions through 8.0.0 (the latest when last checked, 2026-12-26), and there is no known patched version. Later versions may be affected, too.
+
+### Workarounds
+
+Keep untrusted values out of these elements, or exclude the elements from minification by placing `<!-- htmlmin:ignore -->` before and after them.
+
+### Related
+
+* GHSA-w94h-pxwq-2r67 (the same problem with `processScripts` templates)

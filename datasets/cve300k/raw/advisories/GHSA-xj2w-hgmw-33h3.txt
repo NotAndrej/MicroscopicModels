@@ -1,0 +1,72 @@
+HTML Minifier: Cross-site scripting through CSS and JavaScript escapes in attribute values
+
+With `minifyJS` or `minifyCSS`, HTML Minifier could write escaped ampersands in attribute values (e.g., `\u0026#34;` in event handlers) as character references, which browsers decode, so that untrusted text could end the string it’s in and run as code.
+
+The same problem affects scripts (`minifyJS`) and style sheets (`minifyCSS`) in unencoded `srcdoc` attributes, where it can add markup that runs scripts without user interaction, and `style` attributes (`minifyCSS`), where it can add styles. These affect `html-minifier` from 5.0.0 and `html-minifier-next` (`srcdoc` scripts from 1.4.x, the others from 4.x), but not `html-minifier-terser`.
+
+Update to `html-minifier` 5.6.3. `html-minifier-next` is deprecated and will not get a fix; switch to `html-minifier`, which continues it. If you can’t update or switch, disable `minifyJS` and `minifyCSS`.
+
+The original report follows. It covers event handlers in 5.6.2 only; see above for the full scope and the affected versions. Don’t use the fix it suggests, as it breaks encoded event handlers when `minifyJS` is off.
+
+Original report:
+
+## Summary
+With `minifyJS: true`, a string escape such as `\u0026` in an inline event handler is written back as a plain `&`. The browser then reads the text after it as a character reference. `\u0026#34;` becomes `&#34;`, which is a double quote, and it ends the JavaScript string. Markup that was harmless before minification then runs script.
+
+## Reproduce
+```js
+import { minify } from 'html-minifier'; // 5.6.2
+
+const html = `<button onclick="f('\\u0026#34;);document.title=1337//')">x</button>`;
+console.log(await minify(html, { minifyJS: true }));
+// <button onclick='f("&#34;);document.title=1337//")'>x</button>
+```
+
+Clicking the button in a real browser (Playwright's browser, one run each):
+
+| Page | `document.title` after the click | Argument that `f` received |
+|---|---|---|
+| Before minification | unchanged | the full text |
+| After minification | `1337` | empty string |
+
+The same happens when the value is escaped as `\u0026quot\u003B)\u003Bhit()//`, the style of a JavaScript-string escaper that also encodes `;`.
+
+| Options | Injected code ran |
+|---|---|
+| none | no |
+| `minifyJS: true` | yes |
+| `preset: 'comprehensive'` | no, `&` is written as `&amp;` |
+
+This table comes from parsing the output with parse5 and running the handler in Node.
+
+## What an attacker needs
+Control over text that the page puts in a JavaScript string inside an event handler, correctly escaped for JavaScript, and a site that minifies the rendered page with `minifyJS` but not with the comprehensive preset. A visitor must trigger the handler.
+
+## Cause and suggested fix, tested
+In `cleanAttributeValue` (`src/lib/attributes.js`), the minified handler is passed through `reEncode` only when the source value already contains `&`. A value that contains only `\u0026` takes the second path, where the result is returned without it.
+
+Passing the result of the second path through the same `reEncode` fixes it, when `decodeEntities` is off (with it on, `normalizeAttrFinish` already does this):
+
+```js
+const result = options.minifyJS(attrValue, true);
+if (isThenable(result)) {
+  return result.then(reEncode, err => { /* unchanged */ });
+}
+return reEncode(result);
+```
+
+Tested on a copy of `main`: the injected code no longer runs in either example, and `Tom \u0026 Jerry` still becomes `Tom & Jerry`. `node --test "test/**/*.test.js"` gives the same result with and without the change: 936 passed, 7 skipped.
+
+The parse5 check gives the same result on 5.6.2 and on `main` (51b12ca, 2026-12-26). Tested on Windows 10, Node 22.24.0. No affected public site or application was looked for.
+
+## Script
+Needs `html-minifier` 5.6.2 and `parse5`. It runs the handler before and after minification.
+
+```js
+import { minify } from 'html-minifier'
+import { parseFragment } from 'parse5'
+const run = html => { const a = parseFragment(html).childNodes[0].attrs.find(x => x.name === 'onclick').value; let hit = 0, arg; try { new Function('f', 'alert', a)(x => { arg = x }, () => { hit++ }) } catch (e) { arg = e.name } return { handler: a, arg, injectedRan: hit } }
+const src = `<a onclick="f('\\u0026#34;);alert(1)//')">x</a>`
+console.log('before      ', run(src))
+for (const [n, o] of [['minifyJS', { minifyJS: true }], ['minifyJS+decodeEntities', { minifyJS: true, decodeEntities: true }], ['no options', {}]]) console.log(n, run(await minify(src, o)))
+```

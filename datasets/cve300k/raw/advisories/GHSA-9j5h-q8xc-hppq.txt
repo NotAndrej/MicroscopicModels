@@ -1,0 +1,48 @@
+GeoServer ACL Module Access Restriction Bypass via Spoofed Source IP
+
+### Description
+
+The ACL community module provides fine-grained access control for GeoServer, deciding whether a request
+is allowed based on users, roles, services, layers, source IP addresses, and other conditions.
+
+The module supports source-IP rules, such as allowing only a specific internal address or subnet to access
+a given layer. However, when determining the request source IP, the module prioritized the client-supplied
+`X-Forwarded-For` header instead of the actual connection source address observed by the server.
+
+### Details
+
+When a request contained `X-Forwarded-For`, the ACL module took the first IP address from that header as the
+`sourceAddress`. Only when the header was absent did it use the remote address provided by the servlet container.
+A client could therefore choose the source IP value used to match ACL `addressRange` rules.
+
+### Impact
+
+When GeoServer is directly exposed to external users, or a front-end proxy does not clean or overwrite user-supplied
+`X-Forwarded-For`, an attacker could impersonate an allowed internal source IP, bypass ACL rules, and read
+protected maps or geospatial data.
+
+This applied to installations where:
+
+- GeoServer has the ACL community module installed and enabled.
+- The administrator uses ACL `addressRange` / source-IP rules to protect layers or services.
+- GeoServer is directly exposed, or a front-end proxy does not sanitize or overwrite `X-Forwarded-For`.
+
+The issue did not allow data writes, workspace management, or other administrative operations.
+
+### Mitigation
+
+Configure the proxy in front of GeoServer to overwrite `X-Forwarded-For` with the client address,
+and do not allow direct access to GeoServer.
+
+### Resolution
+
+Patched for:
+
+* GeoServer 3.0.2
+* GeoServer 2.28.6 (GeoServer ACL 2.3.3)
+* GeoServer 2.27.7 (GeoServer ACL 2.3.3)
+
+GeoServer now resolves the client address in one place, reading `X-Forwarded-For` only from trusted proxies.
+If your proxy runs on another host or container, list it in the `GEOSERVER_TRUSTED_PROXIES` application property,
+otherwise IP rules match the proxy address. A customized `web.xml` needs the new `Remote IP Resolution` filter,
+see the upgrade notes.

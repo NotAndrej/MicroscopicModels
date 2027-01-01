@@ -1,0 +1,43 @@
+OpenRemote: Cross-Realm Syslog Information Disclosure
+
+## Summary
+
+The `SyslogResource` REST endpoint at `GET /api/{realm}/syslog/event` uses the weaker `READ_RULES_ROLE` (read:rules) for access control instead of the `READ_LOGS_ROLE` used by the equivalent WebSocket subscription. More critically, the underlying `SyslogService.getEvents()` method (line 203) builds a JPA query with only time, level, and category filters — no realm filtering. Since the `SyslogEvent` entity has no realm column, ALL tenants' operational log entries are returned to any user with the common `read:rules` role.
+
+## Root Cause
+
+1. **Role mismatch:** REST endpoint uses `READ_RULES_ROLE` (SyslogResource.java:41) while WebSocket uses stricter `READ_LOGS_ROLE` (SyslogService.java:91-92)
+2. **No realm isolation:** `SyslogEvent` entity has no realm column; `getEvents()` query has no realm WHERE clause
+3. **Design gap:** Syslog events are system-wide by design, but the REST API exposes them without tenant isolation
+
+## Impact
+
+Multi-tenant information disclosure of operational logs including:
+- Asset IDs and processing errors (ASSET category)
+- Agent connection details with hostnames/ports (AGENT category)
+- Rule names and compilation errors revealing business logic (RULES category)
+- Protocol errors with connection details (PROTOCOL category)
+- Gateway service messages (GATEWAY category)
+
+This information enables reconnaissance against other tenants in multi-tenant OpenRemote deployments.
+
+## PoC
+
+<details>
+<summary>Exploit request</summary>
+
+```http
+GET /api/myRealm/syslog/event?level=INFO&per_page=1000&category=RULES HTTP/1.1
+Authorization: Bearer <token>
+```
+
+Response contains syslog events from ALL realms, not just `myRealm`.
+</details>
+
+## Suggested Fix
+
+1. Add a realm column to `SyslogEvent` and populate it when events are created
+2. Filter events by the requesting user's realm in `getEvents()`
+3. Alternatively, restrict the REST endpoint to `READ_LOGS_ROLE` to match the WebSocket path
+
+Reported by **zx (Jace)**

@@ -1,0 +1,44 @@
+Forge: Prototype pollution in forge.form.serialize() via form field names
+
+### Summary
+`forge.form.serialize()` built its result object from form field names without own-property checks, so a field named `__proto__[x]` or `constructor[prototype][x]` set `x` on `Object.prototype`. Someone who can add a named input to a form that a page serializes with `forge.form` can change the page's application logic. Fixed in node-forge 1.4.5.
+
+### Details
+`forge.form.serialize(form, sep, dict)` (`lib/form.js`) turns each field name into a path, split on the separator (default `.`) and on square brackets, and walks the result object along it. `_addField()` tested `if(obj[name])` and descended with `obj = obj[name]`, which follow inherited properties, and looked up names in the `dict` argument with `in`. As a result:
+
+- `__proto__[x]`, `__proto__.x` or `a[__proto__][x]` set `x` on `Object.prototype`;
+- `constructor[prototype][x]` reached `Object.prototype` through `Object`, and `constructor[x]` set `x` on `Object`;
+- a `dict` entry mapping a name to `__proto__` did the same.
+
+With an HTML `<input form="ID" name="__proto__[isAdmin]" value="true">` placed anywhere on the page, the input joins the form with that ID, and after serialization every object inherits `isAdmin === "true"`. This needs no script execution, only the ability to add an element with a chosen name, for example through user content that a sanitizer allows to contain `<input>`.
+
+`forge.form` requires jQuery and is only part of the `forge.all` browser bundle (`lib/index.all.js`); `require('node-forge')` and `dist/forge.min.js` do not include it. This is the same class of issue as GHSA-6wvx-3r32-xmcg in `forge.http`.
+
+The fix uses own-property checks for the result object and the `dict` argument, and ignores the rest of a field name from a `__proto__` segment on. Field names such as `constructor` or `toString` are now stored as ordinary keys of the result.
+
+### Patches
+Fixed in node-forge 1.4.5.
+
+### Workarounds
+Don't use `forge.form.serialize()` on forms that can contain elements from untrusted content, or remove inputs whose names contain `__proto__`, `constructor` or `prototype` before serializing.
+
+### Related
+- CWE-1321: https://cwe.mitre.org/data/definitions/1321.html
+- HTML `form` attribute (form-associated elements): https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fae-form
+-GHSA-6wvx-3r32-xmcg / CVE-2026-118777 (prototype pollution in `forge.http` cookie handling, fixed in 1.4.1): https://github.com/digitalbazaar/forge/security/advisories/GHSA-6wvx-3r32-xmcg
+
+### Proof of concept
+On a page that loads jQuery and the forge.all bundle:
+
+    <form id="profile"><input name="display[name]" value="alice"></form>
+    <input form="profile" type="hidden" name="__proto__[isAdmin]" value="true">
+
+    forge.form.serialize($('#profile'));
+    ({}).isAdmin;
+    // 1.4.4 and earlier: "true"
+    // 1.4.5: undefined
+
+The same happens with the names `__proto__.isAdmin` and `constructor[prototype][isAdmin]`. Regression tests are in tests/security/ghsa-c2f4-jhh5-6jxf.js.
+
+### Impact
+Web pages that use `forge.form.serialize()` from the node-forge `forge.all` browser bundle are affected when someone else can add a named input to the serialized form, for example through HTML injection that can't run script or through user-defined field names. They can add string properties to `Object.prototype` (and `Object`), which changes checks such as `if(user.isAdmin)` on every object in the page, or replace `Object.prototype` methods and break the page. Applications that use `require('node-forge')` or `dist/forge.min.js` don't include `forge.form` and are not affected.

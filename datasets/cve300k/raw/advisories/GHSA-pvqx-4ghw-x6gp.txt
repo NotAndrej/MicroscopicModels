@@ -1,0 +1,30 @@
+domutils: Comparing the positions of deeply nested nodes takes quadratic time
+
+### Impact
+
+Applications that call domutils' `compareDocumentPosition()` or `uniqueSort()` on nodes of untrusted HTML or XML documents are affected. `compareDocumentPosition()` built each node's chain of ancestors with `unshift()`, which moves every entry already in the chain, so comparing two nodes took time quadratic in their depth. A single comparison of two nodes below 100,000 nested `<b>` tags (300 KB) takes about 1 second with domutils 4.0.2 on Node.js, blocking the event loop. `uniqueSort()` pays this cost on every comparison it makes.
+
+### Affected versions
+
+`>= 1.5.0, <= 4.0.2`.
+
+### Patches
+
+Fixed in 4.1.0, which builds the chains in linear time.
+
+### Workarounds
+
+Reject documents nested deeper than the application needs before comparing or sorting their nodes.
+
+### Proof of concept
+
+```js
+import { parseDocument } from "htmlparser2";
+import { compareDocumentPosition } from "domutils";
+
+let parent = parseDocument("<b>".repeat(100_000) + "<i></i><u></u>");
+while (parent.children.length === 1) parent = parent.children[0];
+console.time("compare");
+compareDocumentPosition(parent.children[0], parent.children[1]); // about 1 s with domutils 4.0.2
+console.timeEnd("compare");
+```

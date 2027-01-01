@@ -1,0 +1,71 @@
+async-upnp-client: SSRF via unvalidated service URLs and weak discovery-location validation
+
+### Impact
+
+A malicious UPnP device on the local
+network — or an attacker able to inject SSDP responses — can cause an
+application using `async-upnp-client` to issue HTTP requests to arbitrary
+internal or external hosts, including cloud-metadata endpoints
+(`169.254.169.254`), loopback services, and other internal systems.
+
+Two weaknesses contribute:
+
+1. **Unvalidated service URLs (primary).** After fetching a device description
+   from a validated `LOCATION`, the library took the `controlURL`, `SCPDURL`,
+   and `eventSubURL` values from the description XML and resolved them with
+   `urljoin()`. Since `urljoin()` returns an absolute URL unchanged, a rogue
+   device could supply absolute URLs to any host, bypassing the `LOCATION`
+   validation entirely; the library would then fetch the SCPD and send SOAP
+   control/eventing requests to those URLs.
+2. **Weak discovery-location validation.** `is_valid_location()` rejected
+   loopback/link-local `LOCATION`s with naive substring matching, which was
+   bypassable via numeric/obfuscated forms (decimal, octal, hex, IPv4-mapped
+   IPv6, percent-encoded), credentials in the authority, and `0.0.0.0`.
+
+**Who is impacted:** applications performing automatic UPnP/SSDP discovery with
+`async-upnp-client <= 0.47.0` on a network reachable by an attacker (e.g. a
+shared LAN). The library is widely used, including by Home Assistant.
+
+This is a **blind** SSRF: the attacker triggers the requests but does not receive
+the responses from internal targets, and exploitation depends on the victim
+discovering an attacker-supplied device on the local segment
+
+### Patches
+
+Yes. Upgrade to **async-upnp-client 0.47.1** or later.
+
+- Service `controlURL` / `SCPDURL` / `eventSubURL` are now validated before use:
+  a value that resolves to a different host than the device description URL, or
+  that is malformed, is refused. Per UDA 1.1/2.0 these elements must be relative
+  to the description URL, so conformant devices are unaffected. In strict mode a
+  `UpnpError` is raised; in non-strict mode (used by Home Assistant) the offending
+  service is skipped with a warning.
+- `is_valid_location()` now uses proper URL/IP parsing instead of substring
+  matching — rejecting loopback, unspecified, and IPv4 link-local
+  (cloud-metadata) addresses, normalizing obfuscated IPv4 encodings (decimal,
+  octal, hex, short, percent-encoded) and IPv4-mapped IPv6, and rejecting
+  malformed locations rather than raising.
+
+Note: the discovery-location check remains best-effort defence-in-depth, not a
+security boundary. A DNS hostname that resolves to an internal address (including
+via DNS rebinding or LAN name-resolution poisoning) is still permitted, because
+the UPnP specification allows hostnames in URLs and they cannot be distinguished
+from legitimate device names at parse time. Robust protection against
+hostname-based SSRF requires validating the resolved peer address at connect
+time, in the HTTP layer or consuming application.
+
+### Workarounds
+
+No complete workaround exists for affected versions other than upgrading.
+Operators can reduce exposure by:
+
+- running UPnP/SSDP discovery only on trusted networks;
+- blocking egress from the host to `169.254.169.254/32`, loopback, and sensitive
+  internal endpoints via host/network firewall rules.
+
+### Related
+
+- CWE-918: Server-Side Request Forgery (SSRF) — https://cwe.mitre.org/data/definitions/918.html
+- UPnP Device Architecture 2.0 (§2.3, §3, §4 — service URLs must be relative to the description URL) — https://openconnectivity.org/upnp-specs/UPnP-arch-DeviceArchitecture-v2.0-20200417.pdf
+- Fix: https://github.com/StevenLooman/async_upnp_client-ghsa-94v4-2fvf-ff8p/pull/1
+- Release: https://pypi.org/project/async-upnp-client/0.47.1/

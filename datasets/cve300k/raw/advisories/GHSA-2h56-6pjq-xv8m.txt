@@ -1,0 +1,34 @@
+node-tar: A header with a checksum of 8 digits fails, so the parser reads the body of the entry as headers and shows entries that other tar programs do not show
+
+### Summary
+
+The parser reads the 8-byte checksum field of a tar header as 12 bytes. A checksum of 8 octal digits with no end byte is valid for bsdtar, GNU tar, and Python `tarfile`. This package reads the digits and then the type byte after the field. If the type is a digit, such as `0` for a file, the value is 8 times too large, and the header fails with a `checksum failure` warning.
+
+The parser then reads the body of that entry as headers. An attacker can put a complete entry in that body. This package shows and extracts that entry. bsdtar, GNU tar, and Python read the same archive with no error and no warning, and they show only the outer entry.
+
+### Details
+
+`src/header.ts` has `this.cksum = decNumber(buf, off + 148, 12)`. The field is 8 bytes. `decSmallNumber` reads octal digits until a byte that is not an octal digit, so it reads the type byte at offset 156 when the field has 8 digits.
+
+Archive layout:
+
+1. A header for the file `carrier`, with a size of 1024, type `0`, and a checksum field of 8 digits, for example `00012345`.
+2. A body of 1024 bytes that is a complete entry: a header for the file `hidden` and one block of content.
+3. The end blocks.
+
+Results with 8.1.5:
+
+- This package: `hidden`, with a `TAR_ENTRY_INVALID: checksum failure` warning for the first block. With `strict: true`, the warning is an error.
+- bsdtar 3.5.3 (libarchive 3.7.4): `carrier`, exit status 0, no output on stderr.
+- Python 3 `tarfile`: `carrier`, and it stops at the null blocks.
+- GNU tar 1.35: `carrier`, exit status 0, no output on stderr.
+
+The case `checksum: 8 digits` in `test/differential.test.ts` covers this.
+
+### Impact
+
+This is the type that SECURITY.md describes in "Archives that tar programs read in different ways". It can do harm only if a person or a tool examines the archive with one tar program and extracts it with this package. The checks on the path and the link target of each entry still apply, so the hidden entry cannot write outside of the extraction directory. The severity is low.
+
+### Patch
+
+8.1.6 reads the field as 8 bytes.

@@ -1,0 +1,35 @@
+node-opcua-client is vulnerable to prototype pollution via fieldsToJson()
+
+### Summary
+
+A Prototype Pollution vulnerability exists in `node-opcua-client@2.144.0` due to an unsafe internal implementation of the `fieldsToJson()` function, which allows attackers to inject malicious properties into the global prototype chain via unsanitized field names.
+
+Although [CVE-2024-57086](https://nvd.nist.gov/vuln/detail/CVE-2024-57086) addressed this issue in the `node-opcua-alarm-condition` package, this is a **distinct vulnerability** in `node-opcua-client` which implements its own `fieldsToJson()` logic.
+
+---
+
+### Details
+
+In `node-opcua-client@2.144.0`, the internal file `client_alarm.ts` contains a method `fieldsToJson()` that performs direct assignments like:
+
+```ts
+output[field] = value;
+```
+
+### PoC
+```javascript
+import { fieldsToJson } from 'node-opcua-client/dist/alarms_and_conditions/client_alarm.js';
+
+console.log("Before:", JSON.stringify({}.__proto__));
+
+fieldsToJson(["__proto__.pollutedKey"], [{ value: { value: "pollutedValue" } }]);
+
+console.log("After:", JSON.stringify({}.__proto__));
+
+// Cleanup
+delete Object.prototype.pollutedKey;
+```
+
+
+### Impact
+This vulnerability allows attackers to perform Prototype Pollution, which may lead to Denial of Service (DoS), logic corruption, or even arbitrary code execution if polluted keys reach sensitive paths. Applications that use node-opcua-client and expose user-controlled data to fieldsToJson() are at risk.

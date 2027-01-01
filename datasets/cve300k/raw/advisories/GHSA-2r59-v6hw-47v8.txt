@@ -1,0 +1,72 @@
+DevGuard: Cross-tenant write to vulnerability events: missing object-level authorization on dependency-vuln event creation
+
+### Impact
+
+The endpoint that creates vulnerability events (status changes and comments) does not
+verify that the targeted vulnerability belongs to the asset in the request path, and the
+route is missing the object-level role check that all comparable mutating routes enforce.
+
+```
+POST /organizations/{org}/projects/{project}/assets/{asset}/refs/{ref}/dependency-vulns/{dependencyVulnID}
+```
+
+
+Root causes:
+
+1. **The vulnerability is loaded by primary key only.** `CreateEvent`
+   (controllers/dependency_vuln_controller.go:380-410) resolves the vulnerability with
+   `dependencyVulnRepository.Read(ctx, nil, dependencyVulnID)`. That repository method
+   (database/repositories/dependency_vuln_repository.go:240-247) executes
+   `First(&t, "id = ?", id)` with **no constraint on the asset / asset version** from the
+   path. The path `asset.ID` is forwarded to the event service but is never used to check
+   ownership, so a vulnerability ID belonging to a *different, foreign, possibly private*
+   asset is accepted.
+
+2. **The route lacks object-level authorization.** The route is protected only by
+   `NeededScope(["manage"])` and `DisallowPublicRequests`
+   (router/dependency_vuln_router.go:42). Unlike every other mutating route in the same
+   asset-version group (which add `assetScopedRBAC(ObjectAsset, ActionUpdate)` — see
+   router/asset_version_router.go:70, 73, 74, 75), this route performs **no per-object
+   role check**. Because browser/cookie sessions are blanket-granted the scopes
+   `"scan manage"` (middlewares/session_middleware.go:68), `NeededScope(["manage"])` is
+   satisfied by any authenticated user and provides no tenant-level protection.
+
+As a result, an authenticated user who has write access to at least one asset of their own
+can create vulnerability events — including comments and the actions "Mark as False
+Positive", "Accept risk" and "Reopen" — on vulnerabilities belonging to **other
+organizations, projects and assets, including private ones**, by supplying the target
+vulnerability's UUID in the path. The event is written against the foreign vulnerability;
+in the UI the author may be shown as "Unknown".
+
+Deletion of events is **not** affected: the delete route additionally enforces
+`EventMiddleware` and `assetScopedRBAC(ObjectAsset, ActionUpdate)`, so attempts to delete
+events on foreign tenants are correctly rejected with `403`.
+
+### Preconditions
+
+- An authenticated account (any role that yields write access to at least one asset).
+- Knowledge of the target vulnerability UUID. Vulnerability UUIDs of public projects are
+  directly readable; they can also leak via screenshots, logs, exports, or be enumerated.
+
+### Patches
+
+> _To be completed._ 
+
+### Workarounds
+
+None.
+
+### Related
+
+- Affected source:
+  - `controllers/dependency_vuln_controller.go:380-410` (`CreateEvent`)
+  - `database/repositories/dependency_vuln_repository.go:240-247` (`Read` — no asset scope)
+  - `router/dependency_vuln_router.go:42` (route missing object-level RBAC)
+  - `middlewares/session_middleware.go:68` (browser sessions granted `scan manage`)
+  - Compare (object-level check present): `router/asset_version_router.go:70,73,74,75`
+  
+Fixed by commit: https://github.com/l3montree-dev/devguard/commit/b52a8dd142c5a2b75748362a30ca50112a1bad72
+
+ ### Credit
+
+A huge thank you to [Laokoon Security](https://laokoon-security.com/) for finding and responsibly reporting this vulnerability as part of a joint penetration test!

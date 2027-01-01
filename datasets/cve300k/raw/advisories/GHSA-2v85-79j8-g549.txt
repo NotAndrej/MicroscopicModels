@@ -1,0 +1,112 @@
+Carbon: isoFormat() and translatedFormat() take quadratic time in the length of the format string
+
+### Summary
+
+`Carbon::isoFormat()` walks the format with `mb_substr($format, $i, 1)`, copies the remainder of the format with `mb_substr($format, $i)` for every character, and splices the output of every unit token and macro-format back into `$format`. Each of those steps is linear in the format length, so the method is quadratic in the number of tokens, with a large constant from `mb_*` on UTF-8. `translatedFormat()` has the same per-character `mb_substr()` loop and then calls `isoFormat()`.
+
+A 32 KB format of `x` tokens takes 27 s on PHP 8.5; 8 KB of `LLLL` takes 3.6 s; `rawFormat()` on the same input takes 1 ms. This only matters where the format string is user-controlled (a "custom date format" preference is the typical case), which is why I would also accept this being handled as a plain performance fix rather than an advisory.
+
+Tested on 3.15.1; the splicing code is present in every 2.x and 3.x release. 
+
+### Details
+
+Tested on 3.15.1 (commit ce0e5636) with PHP 8.5.12.
+
+Affected methods: `Carbon\Traits\Date::isoFormat()` (`src/Carbon/Traits/Date.php`, around lines 2327–2425) and `Date::translatedFormat()` (around lines 2483–2553), on `Carbon`, `CarbonImmutable` and anything using the trait. `format()` is affected only when the application has installed `translatedFormat`/`isoFormat` as its format function (`Carbon::setFormatFunction()` or the `formatFunction` setting). `createFromIsoFormat()` is not affected (it uses `preg_replace_callback`, linear: 100 KB in 7 ms).
+
+In `isoFormat()`, for each position `$i`:
+
+1. `$char = mb_substr($format, $i, 1)` and `$input = mb_substr($format, $i)` both rescan the UTF-8 string from the start, O(n) each.
+2. For a unit token the output is spliced into the format, `$format = mb_substr($format, 0, $i).$sequence.mb_substr($format, $i + mb_strlen($code))`, and `$length = mb_strlen($format)` is recomputed: O(n) per token.
+3. For a macro-format (`L`, `LL`, `LT`, …) the ~10–35 character expansion is spliced in the same way and then re-read, so each macro costs several more O(n) steps.
+
+Plain literals that are not tokens are cheap (nothing is spliced), which is why the problem is easy to miss: `str_repeat('-', 16000)` formats in a few ms, `str_repeat('x', 16000)` takes 6.6 s.
+
+### Suggested fix
+
+The proposed patch rewrites the loop to be linear without changing the output:
+
+- read the format byte by byte (every token, `[`, `]` and `\` is ASCII; any other byte is a literal and is copied through, so multibyte characters are preserved);
+- match tokens with `\G`-anchored `preg_match()` at an offset instead of copying the remainder;
+- append unit output to `$result` instead of splicing it into `$format` (the original already skipped over the spliced output, so this is equivalent);
+- expand a macro-format into its own frame on a small stack that is read before the rest of the current frame; the frame depth implements the existing "up to 5 nested macro expansions at the same position" rule;
+- `translatedFormat()` switches `mb_substr($format, $i, 1)` to `$format[$i]` and `mb_substr($format, $i, 2)` to `substr($format, $i, 2)`.
+
+The full suite, including the 800+ locale fixtures in the localization suite, passes unchanged (6349 tests, with `php -d memory_limit=-1`), phpstan and php-cs-fixer are clean. New `tests/Carbon/IsoFormatComplexityTest.php`: three timing tests (`#[Group('performance')]`, 1 s threshold; 6.6 s, 3.95 s and 5 s before, under 0.1 s after) and two tests pinning the output for escaped multibyte characters, bracket literals, nested macros, unterminated escapes and unterminated brackets in `fr`.
+
+### Disclosure
+
+- Sent alongside the `CarbonInterval::fromString()` report. Handle them independently.
+
+### Proof of concept
+
+Install `nesbot/carbon` 3.15.1 and run:
+
+```php
+<?php
+require 'vendor/autoload.php';
+
+use Carbon\Carbon;
+
+$date = Carbon::parse('2020-01-01 12:34:56');
+
+foreach ([8_000, 16_000, 32_000] as $n) {
+    $format = str_repeat('x', $n);          // "x" = milliseconds timestamp token
+    $start = microtime(true);
+    $date->isoFormat($format);
+    printf("isoFormat    x*%-6d %6.2f s\n", $n, microtime(true) - $start);
+
+    $start = microtime(true);
+    $date->rawFormat($format);              // native, for comparison
+    printf("rawFormat    x*%-6d %6.3f s\n", $n, microtime(true) - $start);
+}
+
+foreach ([1_000, 2_000, 4_000] as $n) {
+    $start = microtime(true);
+    $date->isoFormat(str_repeat('LLLL', $n));
+    printf("isoFormat LLLL*%-6d %6.2f s\n", $n, microtime(true) - $start);
+}
+
+$start = microtime(true);
+$date->translatedFormat(str_repeat('é', 40_000));
+printf("translatedFormat é*40000 %6.2f s\n", microtime(true) - $start);
+```
+
+Observed on 3.15.1, PHP 8.5.12 CLI, macOS (Apple silicon):
+
+| Format | Size | Time 3.15.1 | Time with the patch |
+|---|---|---|---|
+| `x` × 8 000 | 8 KB | 1.66 s | 0.008 s |
+| `x` × 16 000 | 16 KB | 6.6 s | 0.017 s |
+| `x` × 32 000 | 32 KB | 27.0 s | 0.035 s |
+| `Y` × 40 000 | 40 KB | 1.17 s | 0.015 s |
+| `LLLL` × 1 000 | 4 KB | 0.9 s | 0.03 s |
+| `LLLL` × 2 000 | 8 KB | 3.6–3.95 s | 0.07 s |
+| `LLLL` × 4 000 | 16 KB | 14.7 s | 0.13 s |
+| `LLLL` × 8 000 | 32 KB | > 30 s (aborted) | 0.27 s |
+| `translatedFormat('é' × 40 000)` | 80 KB | 7.8 s | 0.04 s |
+| `rawFormat('x' × 32 000)` | 32 KB | 0.001 s | 0.001 s |
+
+Doubling the format multiplies the time by about 4.
+
+PHPUnit tests in the patch (`tests/Carbon/IsoFormatComplexityTest.php`):
+
+- `testIsoFormatIsLinearInTheFormatLength`, `testIsoFormatMacroExpansionIsLinearInTheFormatLength`, `testTranslatedFormatIsLinearInTheFormatLength`: fail on 3.15.1, pass with the patch.
+- `testIsoFormatKeepsItsSemanticsForMultibyteEscapesAndMacros`, `testTranslatedFormatKeepsItsSemanticsForMultibyteLiterals`: pass before and after.
+
+### Impact
+
+Denial of service through inefficient algorithmic complexity, conditional on the application letting users supply the format string.
+
+Who is affected:
+
+- Applications that pass a user-controlled string as the format to `isoFormat()` or `translatedFormat()` (for example a free-text "date format" user preference), or to `format()` after making one of those the format function.
+- Not affected: fixed formats written by the developer, `rawFormat()`/`format()` with the native implementation, `createFromIsoFormat()`, and applications that validate the format against an allow-list or a short maximum length.
+
+Where it applies, a 32 KB format ties up a worker for about half a minute, and 64 KB for a few minutes (extrapolated, not measured). I did not measure the effect on a real web server.
+
+**Workaround:** cap the length of user-chosen formats (a real format is under 100 characters) or restrict them to an allow-list.
+
+### Reporter
+
+Jonathan Mitchell (@localhost8080), reporting as an individual.

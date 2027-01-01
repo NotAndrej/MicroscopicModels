@@ -1,0 +1,13 @@
+TastyIgniter: Password-reset request endpoint leaks account existence via response-time side channel
+
+### Summary
+While the "forgot password" endpoint returns an identical response body regardless of whether an account exists, it performs measurably more work (a database write plus sending an email) on the "account exists" path than on the "no such account" path, allowing account enumeration via response timing under a real mail configuration.
+
+### Details
+`onRequestResetPassword()` (`src/Http/Controllers/Login.php`, ~lines 164-183) only calls `resetPassword()` and `mailSendResetPasswordRequest()` inside the branch where a matching user is found. The shipped `.env.example` defaults to `QUEUE_CONNECTION=sync`, meaning "queued" mail is actually sent inline within the request in a typical out-of-the-box deployment — with a real SMTP backend, the connect+send round-trip (commonly 100ms-2s) creates a measurable timing difference versus the "no such account" path, which does no such work.
+
+### PoC
+Measured locally with `MAIL_MAILER=log` (fast local file write): no measurable timing difference was observed in this configuration, as expected, since `log` does not represent a real SMTP round-trip. The finding is a confirmed mechanism in source but is environment-dependent; it would be expected to be measurable against a production deployment using a real SMTP backend, which was not available to test directly in this review.
+
+### Impact
+Lets an attacker build a list of valid staff/customer email addresses by timing repeated password-reset requests against a production deployment with real SMTP — useful for follow-on phishing or credential-stuffing campaigns, not a break-in by itself.

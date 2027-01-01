@@ -1,0 +1,83 @@
+Carbon: CarbonInterval::fromString() takes quadratic time in the number of parts (CPU exhaustion from a long duration string)
+
+### Summary
+
+`CarbonInterval::fromString()` consumes the parts of the duration string with `while (... = array_shift($parts))`. `array_shift()` re-indexes the whole list on every call, so parsing n parts costs O(n²). A user-supplied duration of 240 KB (`"1s 1s 1s …"`) takes about 4.3 s and 1 MB takes about 95 s on PHP 8.5, with no error and linear memory. `CarbonInterval::parseFromLocale()` feeds user input straight into the same loop.
+
+Tested on 3.15.1. The loop is unchanged since `fromString()` was added in 1.25.0, so all 2.x and 3.x releases are affected. 
+
+### Details
+
+Tested on 3.15.1 (commit ce0e5636) with PHP 8.5.12. The code has been the same since commit 1b4434e0 ("Create CarbonInterval::fromString(string) method", 1.25.0, 2018).
+
+Affected component: `Carbon\CarbonInterval::fromString()` (`src/Carbon/CarbonInterval.php`, around line 1014), and through it `CarbonInterval::parseFromLocale()`. `CarbonInterval::make()` and `CarbonPeriod` are not a practical path: their pre-check regex `^(?:\h*-?\d+(?:\.\d+)?\h*[a-z]+)+$` hits the PCRE JIT stack limit at a few thousand parts and the call fails fast with `InvalidFormatException`.
+
+`fromString()` first tokenises the string with one `preg_match_all()`, which is linear, then runs:
+
+```php
+while ([$part, $value, $unit] = array_shift($parts)) {
+```
+
+The shift is used because fractional units push extra parts onto the end of the list while it is being consumed (`0.5d` adds a `12h` part). `array_shift()` on a packed PHP array moves and re-indexes every remaining element, so the loop body runs n times at O(n) each.
+
+### Suggested fix
+
+Iterate by index; appended parts are still visited:
+
+```php
+for ($index = 0; isset($parts[$index]); $index++) {
+    [$part, $value, $unit] = $parts[$index];
+```
+
+The proposed patch does exactly that and adds `tests/CarbonInterval/FromStringComplexityTest.php`: two timing tests (`#[Group('performance')]`, 80 000 parts must finish in under 1 s; 4.65 s before, 0.025 s after) and two tests pinning the existing behaviour (fraction parts appended during the loop are still expanded; an invalid unit after many valid parts still throws `InvalidIntervalException` with the same message). The full suite passes unchanged (6349 tests, run with `php -d memory_limit=-1`), phpstan and php-cs-fixer are clean.
+
+### Proof of concept
+
+Install `nesbot/carbon` 3.15.1 and run:
+
+```php
+<?php
+require 'vendor/autoload.php';
+
+use Carbon\CarbonInterval;
+
+foreach ([20_000, 40_000, 80_000, 333_333] as $parts) {
+    $definition = str_repeat('1s ', $parts);   // 333 333 parts = 1 MB
+    $start = microtime(true);
+    $interval = CarbonInterval::fromString($definition);
+    printf("%7d parts (%4d KB): %6.2f s  (total %d s)\n", $parts, \strlen($definition) >> 10, microtime(true) - $start, $interval->totalSeconds);
+}
+```
+
+Observed on 3.15.1, PHP 8.5.12 CLI, macOS (Apple silicon):
+
+| Parts | Size | Time 3.15.1 | Time with the patch |
+|---|---|---|---|
+| 20 000 | 60 KB | 0.42 s | 0.02 s |
+| 40 000 | 120 KB | 1.18 s | 0.01 s |
+| 80 000 | 240 KB | 4.3–4.65 s | 0.025 s |
+| 333 333 | 1 MB | 94.8 s | 0.1 s |
+
+Doubling the input multiplies the time by about 3.6–4. `CarbonInterval::parseFromLocale(str_repeat('1s ', 80_000), 'en')` takes 4.15 s. Peak memory stays linear (+26 MB for 80 000 parts) and no exception is thrown, so the request simply runs until `max_execution_time` or the FPM timeout.
+
+PHPUnit tests in the patch (`tests/CarbonInterval/FromStringComplexityTest.php`):
+
+- `testFromStringIsLinearInTheNumberOfParts`, `testParseFromLocaleIsLinearInTheNumberOfParts`: fail on 3.15.1, pass with the patch.
+- `testFromStringStillExpandsFractionsAppendedWhileLooping`, `testFromStringStillRejectsAnInvalidUnitAfterManyValidParts`: pass before and after.
+
+### Impact
+
+Denial of service through inefficient algorithmic complexity.
+
+Who is affected:
+
+- Applications that pass a user-supplied duration string to `CarbonInterval::fromString()` or `CarbonInterval::parseFromLocale()` without a strict length limit. Both are documented as the way to read human-typed durations such as `1h 30m`, so form fields and API parameters are the normal input.
+- Not affected: `CarbonInterval::make()`, `CarbonPeriod::create()` with a duration string, `CarbonInterval::createFromDateString()`, ISO 8601 durations (`P1DT2H`), and callers that cap the input at a few KB.
+
+Each such request pins a PHP worker for seconds to minutes (1 MB → 95 s) with a request body well under the default `post_max_size`. I did not measure the effect on a real web server, such as worker-pool exhaustion under concurrent requests.
+
+**Workaround:** reject or truncate duration strings longer than a few hundred bytes before calling `fromString()` / `parseFromLocale()`, or validate them against `^(\d+(\.\d+)?\s*[a-zµ]+\s*){1,20}$` first.
+
+### Reporter
+
+Jonathan Mitchell (@localhost8080), reporting as an individual.

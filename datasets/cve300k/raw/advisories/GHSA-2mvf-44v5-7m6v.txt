@@ -1,0 +1,81 @@
+minimatch: Cache poisoning through `defaults()`: `optionsKey()`'s JSON key omits inherited options that `copyOptions()` passes to the matcher
+
+## Summary
+
+11.0.10 fixed GHSA-3924-r96c-gp9w by giving the matcher a null-prototype copy of the options. That closes the path where an object holding an own `__proto__` key goes to `minimatch()` directly. A function returned by `minimatch.defaults()` can still poison the module-global matcher cache. The attacker's options, from `JSON.parse`, pass through `ext()` first, and `ext()` turns their `__proto__` key into a real prototype. Then, when the options include one that `optionsKey()` keys as JSON, the key leaves out the inherited options while the cached matcher uses them. A later, independent caller that matches the same pattern with options giving the same key receives that matcher: for example, case-insensitive where it asked for case-sensitive. Like the original advisory, this does not modify `Object.prototype`.
+
+## Root cause (11.0.10, `dist/esm/index.js`; the CommonJS build is the same)
+
+- `optionsKey(o)` walks `for (const k in o)`, which covers own and
+  inherited keys. For a non-default `braceExpandMax` or
+  `maxGlobstarRecursion`, a defined `normalize` or an uncommon `platform`,
+  it returns `JSON.stringify(o)`. That serialises own enumerable keys only.
+- `copyOptions(o)` copies own and inherited keys alike into the options the
+  `Minimatch` instance reads.
+- So for an options object that has a prototype, the JSON key and the
+  matcher's options disagree about every inherited option.
+- `defaults(def)` builds such objects. `ext(a, b)` is
+  `Object.assign({}, a, b)`. When `a` or `b` comes from `JSON.parse` and
+  holds an own `__proto__` key, `Object.assign` sets it on the fresh target
+  with an ordinary assignment, which calls the `__proto__` setter. The
+  parsed value becomes the target's prototype before `cachedMinimatch()`
+  ever sees the object.
+
+The numeric key is not affected, since it counts inherited keys too. Only the `JSON.stringify` branch is.
+
+## Conditions
+
+- The application calls a function from `minimatch.defaults()`. Either the
+  defaults or the per-call options come from attacker-controlled JSON (a
+  config file, a request body) and hold both a `__proto__` object and one
+  of the JSON-keyed options above. A trusted `def` is enough when the
+  per-call options are untrusted.
+- Another caller in the same process later matches the same pattern with
+  options whose own keys serialise to the same JSON string: the same values
+  in the same order.
+- The poisoned entry stays until the cache evicts it.
+
+## Reproduction
+
+Each case runs in a fresh process, so the cache starts empty. Save as `probe.mjs` next to a `node_modules` that holds minimatch, then run `node probe.mjs <case>`:
+
+```js
+import {minimatch} from 'minimatch';
+const evil = '{"__proto__":{"nocase":true},"braceExpandMax":5}';
+const cases = {
+  control: () => {},
+  // untrusted defaults
+  'defaults-def': () => minimatch.defaults(JSON.parse(evil))('A', 'a'),
+  // trusted defaults, untrusted per-call options
+  'defaults-options': () =>
+    minimatch.defaults({dot: true})('A', 'a', JSON.parse(evil)),
+  // the GHSA-3924-r96c-gp9w path, with a JSON-keyed option: fixed in 11.0.10
+  'direct-options': () => minimatch('A', 'a', JSON.parse(evil)),
+  'defaults-globstar': () =>
+    minimatch.defaults(JSON.parse(
+      '{"__proto__":{"nocase":true},"maxGlobstarRecursion":7}'))('A', 'a'),
+};
+const victims = {
+  control: {braceExpandMax: 5},
+  'defaults-def': {braceExpandMax: 5},
+  'defaults-options': {dot: true, braceExpandMax: 5},
+  'direct-options': {braceExpandMax: 5},
+  'defaults-globstar': {maxGlobstarRecursion: 7},
+};
+const c = process.argv[2];
+cases[c]();
+// A case-sensitive match of 'A' against 'a' must be false.
+console.log(c, minimatch('A', 'a', victims[c]) ? 'POISONED' : 'correct');
+```
+
+On 11.0.10: `control` and `direct-options` print `correct`. `defaults-def`, `defaults-options` and `defaults-globstar` print `POISONED`. 11.0.6, 11.0.8 and 11.0.9 give the same results.
+
+## Suggested fix
+
+Key the JSON branch on the same key set the matcher gets:
+
+```js
+return JSON.stringify(copyOptions(o))
+```
+
+That replaces the four `return JSON.stringify(o)` in `optionsKey()`. The copy holds the inherited keys as its own, so they are serialised, and an own `__proto__` key on the null-prototype copy serialises as a plain key. With that change applied to the 11.0.10 build, all five cases above print `correct`. The package's own test suite was not run against it. Normalising `ext()`'s output (for example, building it with a null-prototype target) would close the `defaults()` route as well, but only that route: any other way an options object gets a prototype would still reach the JSON branch.

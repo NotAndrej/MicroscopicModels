@@ -1,0 +1,39 @@
+Forge: AES-GCM accepts an empty IV and reads unsupported IV types as empty
+
+### Summary
+The AES-GCM mode of `forge.cipher` accepted an empty IV, and read IVs of unsupported types (such as arrays of bytes, numbers or `undefined`) as an empty IV. With an empty IV, the tag of an empty message is the GHASH key, which allows tags to be forged under that key, and all such messages share one keystream. Fixed in node-forge 1.4.5.
+
+### Details
+`modes.gcm.prototype.start()` in `lib/cipherModes.js` checked only that an `iv` option was present, then converted it with `forge.util.createBuffer()`. It did not check the length, and `createBuffer()` reads any type other than a string, ArrayBuffer, typed array or forge byte buffer as an empty buffer. NIST SP 800-38D (section 5.2.1.1) requires an IV of at least one bit; Node.js and Web Crypto reject an empty GCM IV.
+
+With an empty IV, the pre-counter block J0 is the GHASH of a single all-zero length block, which is zero. The tag of an empty message with no additional data is then E_K(0^128) = H, the GHASH key. With H and one message and tag under any IV, an attacker can compute valid tags for other additional data and modified ciphertext under that IV, without the key. Every message encrypted with an empty IV also uses the same keystream, so two such ciphertexts reveal the XOR of their plaintexts and H.
+
+An empty IV can come from an empty field or a failed decode, or from passing the IV as an array of bytes, which is a supported IV form for the CBC, CFB, OFB and CTR modes. Additional data of an unsupported type was likewise read as empty, so it was not authenticated.
+
+Decryption alone does not reveal H; exploitation needs encryption with such an IV.
+
+The fix requires the GCM IV to be a non-empty binary-encoded string, byte buffer, ArrayBuffer or typed array (including Node.js Buffers), and the additional data to be one of those types (or `null`/`undefined` for none). Other values throw an error.
+
+### Patches
+Fixed in node-forge 1.4.5. `cipher.start()` throws "Invalid IV parameter." for an empty IV or an IV of another type, and "Invalid additional data parameter." for additional data of another type.
+
+### Workarounds
+Pass the GCM IV and additional data as binary-encoded strings, Node.js Buffers or Uint8Arrays, and check that the IV is not empty (12 bytes is recommended) before calling `start()`.
+
+### Related
+- NIST SP 800-38D, section 5.2.1.1 (input data) and section 8 (uniqueness requirement on IVs): https://csrc.nist.gov/pubs/sp/800/38/d/final
+- GHSA-5cwg-6vw7-rj6p / CVE-2026-119186 (AES-GCM authentication bypass via unvalidated tagLength, fixed in 1.4.1): https://github.com/digitalbazaar/forge/security/advisories/GHSA-5cwg-6vw7-rj6p
+
+### Proof of concept
+var cipher = forge.cipher.createCipher('AES-GCM', key);
+cipher.start({iv: ''});  // or an array of bytes, a number, undefined, {}
+cipher.finish();
+cipher.mode.tag.toHex(); // 1.4.4 and earlier: E_K(0^128), the GHASH key
+                         // 1.4.5: start() throws "Invalid IV parameter."
+
+Regression tests are in tests/unit/aes.js ("AES-128-GCM IV and additional data types").
+
+The submitted PoC is in tests/pocs/ghsa-x728-49rf-gm68.mjs.
+
+### Impact
+Applications that encrypt with AES-GCM using `forge.cipher.createCipher('AES-GCM', ...)` (or `forge.aes.startEncrypting(..., 'GCM')`) and pass an IV that is empty or of an unsupported type, such as an array of bytes, are affected. An attacker who sees messages encrypted this way can forge messages that the application accepts as authentic under the same key, and can read messages encrypted with such an IV when one plaintext is known. Additional data of an unsupported type was not authenticated. Applications that pass non-empty IVs as binary-encoded strings, byte buffers, Node.js Buffers or typed arrays are not affected.

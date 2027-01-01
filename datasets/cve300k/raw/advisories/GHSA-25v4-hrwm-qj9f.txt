@@ -1,0 +1,64 @@
+Mongoose: `sanitizeFilter` bypass via MongoDB internal top-level query operators such as `$_internalSchemaXor`
+
+### Summary
+
+Mongoose's `sanitizeFilter` option is meant to block query selector injection. Before this fix, it only refused four top-level operators by name: `$jsonSchema`, `$where`, `$expr` and `$text`. Any other top-level `$` operator was passed to MongoDB unchanged. That includes undocumented internal operators like `$_internalSchemaXor` and `$_internalSchemaCond`, which take sub-filters, and `sanitizeFilter` never inspected those sub-filters. An attacker who controls the keys of a query filter could use them to slip arbitrary query selectors like `$ne` or `$regex` past `sanitizeFilter`.
+
+### Details
+
+With `sanitizeFilter` enabled, Mongoose:
+
+- wraps any object value containing `$` keys in `$eq`, so `{ password: { $ne: null } }` becomes `{ password: { $eq: { $ne: null } } }`;
+- recurses into `$and`, `$or` and `$nor`;
+- throws on `$jsonSchema`, `$where`, `$expr` and `$text` unless the value is wrapped in `mongoose.trusted()`.
+
+Every other top-level key starting with `$` was left alone. MongoDB accepts several internal match expressions at the top level that contain nested filters, for example:
+
+- `$_internalSchemaXor: [filter1, filter2]`
+- `$_internalSchemaCond: [ifFilter, thenFilter, elseFilter]`
+
+Because `sanitizeFilter` doesn't recurse into these, the nested filters can contain any query selector.
+
+The fix makes `sanitizeFilter` refuse every top-level key that starts with `$`, except `$and`, `$or` and `$nor`, which it recurses into, and values wrapped in `mongoose.trusted()`. Nested `$and`/`$or`/`$nor` filters are checked the same way. This also means `sanitizeFilter` now refuses:
+
+- **`$comment`:** a user-supplied comment ends up in MongoDB's profiler and logs. Use `Query.prototype.comment()` instead, which sets the comment outside the filter.
+- **`$sampleRate`, `$alwaysTrue`, `$alwaysFalse`, and top-level `$ref`/`$id`/`$db`.**
+
+A top-level `$`-prefixed field name can't be queried with a plain equality filter in the first place: MongoDB rejects `{ $userId: 42 }` with "unknown top level operator". So the fix doesn't prevent any query that previously worked.
+
+### Proof of concept
+
+```javascript
+const User = mongoose.model('User', new mongoose.Schema({ username: String, password: String }));
+await User.create({ username: 'admin', password: 'hunter2' });
+
+// Attacker controls the filter, e.g. `User.findOne(req.body)`
+const login = filter => User.findOne(filter).setOptions({ sanitizeFilter: true });
+
+// Blocked as expected: `$ne` is wrapped in `$eq`, so no match
+await login({ username: 'admin', password: { $ne: null } }); // null
+
+// Bypass: login without the password
+await login({
+  username: 'admin',
+  $_internalSchemaXor: [{ password: { $ne: null } }, { $alwaysFalse: 1 }]
+}); // { username: 'admin', password: 'hunter2', ... }
+
+// Bypass: extract the password one character at a time
+await login({
+  username: 'admin',
+  $_internalSchemaXor: [{ password: { $regex: '^h' } }, { $alwaysFalse: 1 }]
+}); // matches, so password starts with 'h'
+```
+
+Tested against MongoDB 9.0.2. `$_internalSchemaCond` works the same way, and both operators also work inside `$and`/`$or`/`$nor`.
+
+### Impact
+
+Applications are affected if they rely on `sanitizeFilter` to protect queries whose filter keys come from users. Common patterns are `Model.find(req.body)` and `Model.find({ ...req.query, owner: userId })`. An attacker can inject any query selector, which allows:
+
+- **Authentication bypass:** match a user record without knowing the password, as in the `$ne` example above.
+- **Data extraction:** use `$regex` as a boolean oracle to recover field values, such as password hashes or tokens, one character at a time.
+- **Unintended writes:** make `updateOne()`, `deleteMany()` and similar operations match documents the attacker shouldn't be able to target.
+
+Applications that build filters from individual values, like `{ username: req.body.username }`, are not affected. `sanitizeFilter` already wraps those values in `$eq`, so an attacker can't add top-level keys.

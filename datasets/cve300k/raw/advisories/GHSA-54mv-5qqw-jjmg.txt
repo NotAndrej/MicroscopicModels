@@ -1,0 +1,34 @@
+Forge: Denial of service via long host names in X.509 name constraint checks
+
+### Summary
+In node-forge 1.4.5, `pki.verifyCertificateChain()` can block for seconds on a certificate chain with a very long host name, if the chain has a CA certificate with name constraints. The chain doesn't need to be trusted, so an unauthenticated TLS peer can send one. Fixed in node-forge 1.4.6. Earlier versions are not affected.
+
+### Details
+The wildcard checks added in 1.4.5 (GHSA-v534-89xw-5wvm) scanned a host name more often than needed:
+
+- To decide whether a commonName looks like a host name, the position of the first "." was searched again for each `*`. This is quadratic in the length of a commonName that consists of `*` characters.
+- For each excluded dNSName subtree, the first label of the host name was found and searched for a wildcard again, and for wildcards a new host name was built. This multiplies the length of the name by the number of subtrees.
+
+The limit on the number of name constraint checks counts pairs of names and subtrees, not their length, so it doesn't prevent this. The checks run before the chain is found to be untrusted.
+
+With the fix, the needed parts of each name and subtree are determined once. The results of the checks don't change.
+
+### Patches
+Fixed in node-forge 1.4.6.
+
+### Workarounds
+Limit the size of certificates before passing them to `pki.verifyCertificateChain()`. TLS connections (`forge.tls`) have no option for this.
+
+### Proof of concept
+Time for one call to `pki.verifyCertificateChain()` with an untrusted chain (Node.js 24):
+
+| host name | excluded subtrees | 1.4.5 | 1.4.6 |
+|---|---|---|---|
+| 400,000 `*` and `.example.com` | 1 | 3.7 s | 0.03 s |
+| 1,000,000 `a` and `.example.com` | 128,000 | 5.1 s | 0.2 s |
+| `*.`, 200,000 `a` and `.example.com` | 16,000 | 1.5 s | 0.05 s |
+
+The submitted PoC is in tests/pocs/ghsa-54mv-5qqw-jjmg.js. Regression tests are in tests/unit/x509.js ("should only scan long host names once").
+
+### Impact
+Applications that use node-forge 1.4.5 to verify certificate chains from untrusted sources are affected, including `forge.tls` clients, and `forge.tls` servers that request client certificates. An attacker can block the JavaScript thread for seconds with each chain. The chain has a size of several hundred kilobytes to a few megabytes.

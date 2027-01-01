@@ -1,0 +1,25 @@
+Craft CMS: Arbitrary file read via SplFileObject in non-sandboxed template contexts
+
+The `create()` Twig function (introduced in 5.9.0) allows instantiation of arbitrary PHP classes from template code, restricted only by a 5-entry blocklist. `SplFileObject` is not in the blocklist, enabling arbitrary file read, including `.env` (security key, DB credentials) and the passwd file from non-sandboxed Twig template contexts, such as entry type title formats and URI formats. 
+
+The sandbox correctly blocks `create()` in system email templates, so this finding applies only to admin-configured, non-sandboxed contexts that require `allowAdminChanges=true`.
+
+## Prerequisites
+
+- Admin access to the Craft control panel
+- `allowAdminChanges` must be `true` (default in dev/staging, recommended `false` in production)
+- Admin must be able to edit entry type settings (title format, URI format)
+- Any user who subsequently creates an entry in the affected section triggers the file read
+
+## Limitations
+
+- Requires admin-level access: not exploitable by low-privilege users
+- `allowAdminChanges` must be `true`: production best practices recommend `false`, which prevents entry type configuration changes
+- Per Craft’s own severity guidelines, findings requiring `allowAdminChanges=true` are rated low
+- The `create()` function is blocked by the Twig sandbox, so this cannot be exploited via system email templates or any other sandboxed context
+
+## Impact
+
+An admin user (or an attacker who has compromised an admin account) can read arbitrary files from the server filesystem by setting a malicious entry type title format using `create('SplFileObject', ['/path/to/file'])`. In production environments, this exposes `.env` files containing the `CRAFT_SECURITY_KEY`, database credentials, API keys, and other secrets. The file contents are rendered as entry titles visible to any user with permission to view entries in the affected section.
+
+The impact is limited by the requirement for admin access and `allowAdminChanges=true`.
