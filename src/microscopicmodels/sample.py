@@ -12,7 +12,7 @@ def load_model(checkpoint_path: Path) -> tuple[TinyLM, ModelConfig, dict[str, An
     checkpoint_path = Path(checkpoint_path)
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"checkpoint not found: {checkpoint_path}")
-    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     cfg = ModelConfig(**checkpoint["config"])
     model = TinyLM(cfg)
     model.load_state_dict(checkpoint["state_dict"])
