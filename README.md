@@ -13,8 +13,9 @@ Each model is 302,912 parameters (~1.2 MB fp32), runs on CPU, and learns the sur
 | `se300k` | 69,692 Stack Exchange Super User posts, 60.0 MB | 302,912 | 128 bytes | Trained 8,000 steps, val loss 1.5007; release `se300k-v1` |
 | `bible300k` | King James Bible, 4.24 MB | 302,912 | 128 bytes | Trained 2,000 steps, val loss 1.2147; release `bible300k-v1` |
 | `rfc300k` | 988 IETF RFCs (9001–10107), 49.0 MB | 302,912 | 128 bytes | Trained 8,000 steps, val loss 1.1992; release `rfc300k-v1` |
+| `kernelcommits300k` | Linux kernel commit messages, 42.0 MB | 302,912 | 128 bytes | Trained 8,000 steps, val loss 1.3464; release `kernelcommits300k-v1` |
 
-All five use the same architecture: byte vocab 256, 6 layers, dim 64, hidden 184, 8 heads with 4 KV heads, RoPE, RMSNorm, SwiGLU, tied embeddings. Training: batch 32, seq 128; 8,000 steps (2,000 for bible300k).
+All six use the same architecture: byte vocab 256, 6 layers, dim 64, hidden 184, 8 heads with 4 KV heads, RoPE, RMSNorm, SwiGLU, tied embeddings. Training: batch 32, seq 128; 8,000 steps (2,000 for bible300k).
 
 ## Quick start
 
@@ -94,7 +95,7 @@ Validator rules (`src/microscopicmodels/manifest.py`):
 
 ## Releases
 
-Model weights are published as GitHub Releases (`licenses300k-v1`, `cve300k-v1`, `se300k-v1`, `bible300k-v1`, `rfc300k-v1`). Each release has a single asset:
+Model weights are published as GitHub Releases (`licenses300k-v1`, `cve300k-v1`, `se300k-v1`, `bible300k-v1`, `rfc300k-v1`, `kernelcommits300k-v1`). Each release has a single asset:
 
 - `<model>-model.pt` — PyTorch checkpoint (GitHub displays the asset digest automatically)
 
@@ -133,6 +134,7 @@ A model config can set `"dataset": "other_dataset"` so several model sizes can s
   - `se300k`: CC-BY-SA-4.0, Stack Exchange Super User contributors
   - `bible300k`: CC-BY-4.0, King James Bible text from `aruljohn/Bible-kjv` (MIT), attribution Arul John and Bible-kjv contributors
   - `rfc300k`: CC-BY-SA-4.0 with a `LicenseRef-IETF-TLP` component, IETF RFCs from the RFC Editor, attribution IETF Trust and the persons identified as the document authors
+  - `kernelcommits300k`: GPL-2.0-only, Linux kernel commit messages (`linuxcommits`), attribution Linus Torvalds and Linux kernel contributors
 
 ## Development
 
