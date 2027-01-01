@@ -111,6 +111,14 @@ def test_validate_accepts_source_available_mitnc(tmp_path: Path) -> None:
     assert lock["sources"][0]["license"] == "LicenseRef-MITNC-1.1"
 
 
+def test_validate_accepts_source_available_ietf_tlp(tmp_path: Path) -> None:
+    dataset_dir = make_dataset(
+        tmp_path, {"raw/a.txt": b"hello\n"}, source_license="LicenseRef-IETF-TLP"
+    )
+    lock = validate_manifest(dataset_dir / "manifest.yaml")
+    assert lock["sources"][0]["license"] == "LicenseRef-IETF-TLP"
+
+
 def test_validate_rejects_unknown_license(tmp_path: Path) -> None:
     dataset_dir = make_dataset(tmp_path, {"raw/a.txt": b"hello\n"}, source_license="Proprietary")
     with pytest.raises(ManifestError, match="allowlist"):
