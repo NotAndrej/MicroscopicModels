@@ -1,0 +1,49 @@
+Compressing in transit an already-compressed file is usually not worth the CPU time. There are caveats. In the process of comparing two files, using rsync with compression can speed up the comparison of hashes of the data.
+
+If you only want to sync compressed versions of large files on more than one system, one place to look would be certain builds of gzip. On an Ubuntu system, I get:
+
+$ gzip -h
+Usage: gzip [OPTION]... [FILE]...
+Compress or uncompress FILEs (by default, compress FILES in-place).
+
+Mandatory arguments to long options are mandatory for short options too.
+
+-c, --stdout write on standard output, keep original files unchanged
+-d, --decompress decompress
+-f, --force force overwrite of output file and compress links
+-h, --help give this help
+-l, --list list compressed file contents
+-L, --license display software license
+-n, --no-name do not save or restore the original name and time stamp
+-N, --name save or restore the original name and time stamp
+-q, --quiet suppress all warnings
+-r, --recursive operate recursively on directories
+-S, --suffix=SUF use suffix SUF on compressed files
+-t, --test test compressed file integrity
+-v, --verbose verbose mode
+-V, --version display version number
+-1, --fast compress faster
+-9, --best compress better
+--rsyncable Make rsync-friendly archive
+
+With no FILE, or when FILE is -, read standard input.
+
+Report bugs to .
+
+Notice that --rsyncable option? It avoids using adaptive compression so that only small pieces of the compressed file are changed when there's only a small change to the source file. The remainder of the binary data is unchanged so that rsync won't need to retransmit the whole thing. The man page indicates that this option shouldn't increase the size of the compressed file by more than around 1% compared to without using the option, and that gunzip won't know the difference.
+
+I have a 468MB sql file that I compressed to 57MB with the --rsyncable option. I transfer this file to my local system. Then I add a one line comment to the original sql file on the remote system, and recompress with the rsyncable option.
+
+$ rsync -avvz --progress -h fooboo:foo.sql.gz .
+opening connection using ssh fooboo rsync --server --sender -vvlogDtprz . foo.sql.gz
+receiving file list ...
+1 file to consider
+delta-transmission enabled
+foo.sql.gz
+59.64M 100% 43.22MB/s 0:00:01 (xfer#1, to-check=0/1)
+total: matches=7723 hash_hits=9468 false_alarms=0 data=22366
+
+sent 54.12K bytes received 22.58K bytes 17.05K bytes/sec
+total size is 59.64M speedup is 777.59
+
+Not bad. Rsync only had to transfer a small amount of the newer compressed file.

@@ -1,0 +1,39 @@
+The gnome desktop, mutter, has some hotplug code that deals with the resize.
+
+If you have any other desktop like xfce4 or KDE or a bare .xinitrc file running compiz like I do, you are pretty stuck, but I think I finally found an elegant and easy solution.
+
+xrandr --output Virtual-0 --auto will pick up the size and apply it from vdagent. All that's need is a trigger.
+
+Here is the trigger and how to handle it.
+
+udev exposes the resize event as a drm device change that looks like this:
+
+UDEV [10758.537471] change /devices/pci0000:00/0000:00:02.0 `drm/card0 (drm)
+
+To have your desktop react to it create a udev rule and refer to a script to resize:
+
+Rule in /etc/udev/rules.d/50-x-resize.rules:
+
+ACTION=="change",KERNEL=="card0", SUBSYSTEM=="drm", RUN+="/usr/local/bin/x-resize"
+
+Script in /usr/local/bin/x-resize:
+
+#! /bin/sh
+PATH=/usr/bin
+export DISPLAY=:0.0
+xrandr --output "$(xrandr | awk '/ connected/{print $1; exit; }')" --auto
+
+You may need to customize that shell script for your situation.
+
+I found that on debian 10 and Ubuntu 20.04 I didn't even have to restart anything; it picked it up immediately.
+
+Update: 2021-03-17
+
+I recently found that I had to get permissions to allow that script to work. I changed it to this:
+
+#! /bin/sh
+PATH=/usr/bin
+desktopuser=$(/bin/ps -ef | /bin/grep -oP '^\w+ (?=.*vdagent( |$))') || exit 0
+export DISPLAY=:0
+export XAUTHORITY=$(eval echo "~$desktopuser")/.Xauthority
+xrandr --output $(xrandr | awk '/ connected/{print $1; exit; }') --auto

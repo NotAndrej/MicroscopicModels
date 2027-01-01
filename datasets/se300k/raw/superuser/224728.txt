@@ -1,0 +1,72 @@
+As Gilles points out, setfacl default permissions specify the maximum permissions, basically replacing the umask. So newly created files will be rw unless the application that created the file asked specially for it to be executable.
+
+$ mkdir test
+$ touch test/oldfile
+$ getfacl test/oldfile
+# file: test/oldfile
+# owner: myuser
+# group: myuser
+user::rw-
+group::r--
+other::r--
+
+$ setfacl -m d:g:mygroup:rwx test
+$ touch test/newfile
+$ getfacl test/newfile
+# file: test/newfile
+# owner: myuser
+# group: myuser
+user::rw-
+group::r-x #effective:r--
+group:mygroup:rwx #effective:rw-
+mask::rw-
+other::r--
+
+Note the effective perms above. (There are only a few programs that will ask to set the execute bit on files that it creates, e.g. gcc for executables and cp if the file being copied was executable.)
+
+Or did you mean that the first setfacl command was working the way you wanted, but the second one wasn't? In other words, you're looking to fix up permissions on the old files, making sure that directories are traversable, without giving other regular files execute permissions?
+
+My version of setfacl allows X exactly like you want, e.g.:
+
+setfacl g:mygroup:rwX
+
+$ setfacl --version
+setfacl 2.2.49
+$ rm -r test
+$ mkdir test
+$ mkdir test/olddir
+$ touch test/oldfile
+$ find test -ls
+107513 4 drwxr-xr-x 3 myuser myuser 4096 Dec 22 01:56 test
+107539 0 -rw-r--r-- 1 myuser myuser 0 Dec 22 01:56 test/oldfile
+107529 4 drwxr-xr-x 2 myuser myuser 4096 Dec 22 01:56 test/olddir
+$ setfacl -Rm g:somegroup:rwx test
+$ find test -ls
+107513 4 drwxrwxr-x 3 myuser myuser 4096 Dec 22 01:56 test
+107539 0 -rw-rwxr-- 1 myuser myuser 0 Dec 22 01:56 test/oldfile
+107529 4 drwxrwxr-x 2 myuser myuser 4096 Dec 22 01:56 test/olddir
+$ rm -r test
+$ mkdir test
+$ mkdir test/olddir
+$ touch test/oldfile
+$ setfacl -Rm g:somegroup:rwX test
+$ find test -ls
+107513 4 drwxrwxr-x 3 myuser myuser 4096 Dec 22 01:56 test
+107539 0 -rw-rw-r-- 1 myuser myuser 0 Dec 22 01:56 test/oldfile
+107529 4 drwxrwxr-x 2 myuser myuser 4096 Dec 22 01:56 test/olddir
+
+If your version of setfacl doesn't support that, why not use find?
+
+overwrite permissions, setting them to rw for files and rwx for dirs
+
+$ find . \( -type f -exec setfacl -m g:mygroup:rw '{}' ';' \) \
+-o \( -type d -exec setfacl -m g:mygroup:rwx '{}' ';' \)
+
+set mygroup ACL permissions based on existing group permissions
+
+$ find . \( -perm -g+x -exec setfacl -m g:mygroup:rw '{}' ';' \) \
+-o \( -exec setfacl -m g:mygroup:rwx '{}' ';' \)
+
+You'll probably want to check that the group mask provides effective permissions. If not, you'll have to run this too:
+
+$ find . -type d -exec chmod g+rwX '{}' ';'

@@ -1,0 +1,52 @@
+rerun2 (on github) is a 10-line Bash script of the form:
+
+#!/usr/bin/env bash
+
+function execute() {
+clear
+echo "$@"
+eval "$@"
+}
+
+execute "$@"
+
+inotifywait --quiet --recursive --monitor --event modify --format "%w%f" . \
+| while read change; do
+execute "$@"
+done
+
+Save the github version as 'rerun' on your PATH, and invoke it using:
+
+rerun COMMAND
+
+It runs COMMAND every time there's a filesystem modify event within your current directory (recursive.)
+
+Things one might like about it:
+
+It uses inotify, so is more responsive than polling. Fabulous for running sub-millisecond unit tests, or rendering graphviz dot files, every time you hit 'save'.
+
+Because it's so fast, you don't have to bother telling it to ignore large subdirs (like node_modules) just for performance reasons.
+
+It's extra super responsive, because it only calls inotifywait once, on startup, instead of running it, and incurring the expensive hit of establishing watches, on every iteration.
+
+It's just 12 lines of Bash
+
+Because it's Bash, it interprets commands you pass it exactly as if you had typed them at a Bash prompt. (Presumably this is less cool if you use another shell.)
+
+It doesn't lose events that happen while COMMAND is executing, unlike most of the other inotify solutions on this page.
+
+On the first event, it enters a 'dead period' for 0.15 seconds, during which other events are ignored, before COMMAND is run exactly once. This is so that the flurry of events caused by the create-write-move dance which Vi or Emacs does when saving a buffer don't cause multiple laborious executions of a possibly slow-running test suite. Any events which then occur while COMMAND is executing are not ignored - they will cause a second dead period and subsequent execution.
+
+Things one might dislike about it:
+
+It uses inotify, so won't work outside of Linuxland.
+
+Because it uses inotify, it will barf on trying to watch directories containing more files than the max number of user inotify watches. By default, this seems to be set to around 5,000 to 8,000 on different machines I use, but is easy to increase. See https://unix.stackexchange.com/questions/13751/kernel-inotify-watch-limit-reached
+
+It fails to execute commands containing Bash aliases. I could swear that this used to work. In principle, because this is Bash, not executing COMMAND in a subshell, I'd expect this to work. I'd love to hear If anyone knows why it doesn't. Many of the other solutions on this page can't execute such commands either.
+
+Personally I wish I was able to hit a key in the terminal it's running in to manually cause an extra execution of COMMAND. Could I add this somehow, simply? A concurrently running 'while read -n1' loop which also calls execute?
+
+Right now I've coded it to clear the terminal and print the executed COMMAND on each iteration. Some folks might like to add command-line flags to turn things like this off, etc. But this would increase size and complexity many-fold.
+
+This is a refinement of @cychoi's anwer.

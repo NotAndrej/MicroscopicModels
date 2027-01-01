@@ -1,0 +1,32 @@
+Improved zoomer. Now one can zoom multiple panes, even hierarchically. After doing the below and reloading your tmux server (Ctrl-r in my case) you will have your x key bound to zoom in and zoom out a pane. zoom-in is achieved by opening pane in a new window, and zoom-out is achieved by taking a pane back to its original window. If you end up splitting the zoom-in window, you will be able to zoom into the panes of the zoom-in window and zoom-out back to the zoom-in window. zoom-out happens only if you are in a zoom-in window containing a single pane.
+
+Add following to end of your ~/.tmux.conf
+
+~$ grep "bind x" ~/.tmux.conf
+unbind x
+bind x run ". ~/.tmux/zoom"
+
+Add following file
+
+~$ cat ~/.tmux/zoom
+#!/bin/bash -f
+currentwindow=`tmux list-window | tr '\t' ' ' | sed -n -e '/(active)/s/^[^:]*: *\([^ ]*\) .*/\1/gp'`;
+currentpane=`tmux list-panes | sed -n -e '/(active)/s/^\([^:]*\):.*/\1/gp'`;
+panecount=`tmux list-panes | wc | sed -e 's/^ *//g' -e 's/ .*$//g'`;
+inzoom=`echo $currentwindow | sed -n -e '/^zoom/p'`;
+if [ $panecount -ne 1 ]; then
+inzoom="";
+fi
+if [ $inzoom ]; then
+lastpane=`echo $currentwindow | rev | cut -f 1 -d '@' | rev`;
+lastwindow=`echo $currentwindow | cut -f 2- -d '@' | rev | cut -f 2- -d '@' | rev`;
+tmux select-window -t $lastwindow;
+tmux select-pane -t $lastpane;
+tmux swap-pane -s $currentwindow;
+tmux kill-window -t $currentwindow;
+else
+newwindowname=zoom@$currentwindow@$currentpane;
+tmux new-window -d -n $newwindowname;
+tmux swap-pane -s $newwindowname;
+tmux select-window -t $newwindowname;
+fi

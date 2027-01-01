@@ -1,0 +1,43 @@
+I've seen a pretty neat trick at commandlinefu: use /dev/urandom as a source of randomness (it is a good source), and then using that as a password to an AES stream cipher.
+
+I can't tell you with 100% sure, but I do believe that if you change the parameters (i.e. use way more than just 128 bytes from /dev/urandom), it is at least close enough to a cryptographically secure PRNG, for all practical purposes:
+
+This command generates a pseudo-random data stream using aes-256-ctr
+with a seed set by /dev/urandom. Redirect to a block device for secure
+data scrambling.
+
+openssl enc -aes-256-ctr -pass pass:"$(dd if=/dev/urandom bs=128 count=1 2>/dev/null | base64)" -nosalt < /dev/zero > randomfile.bin
+
+How does this work?
+openssl enc -aes-256-ctr will use openssl to encrypt zeroes with AES-256 in CTR mode.
+
+What will it encrypt?
+
+/dev/zero
+
+What is the password it will use to encrypt it?
+
+dd if=/dev/urandom bs=128 count=1 | base64
+
+That is one block of 128 bytes of /dev/urandom encoded in base64 (the redirect to /dev/null is to ignore errors).
+
+I'm actually not sure why -nosalt is being used, since OpenSSL's man page states the following:
+
+-salt
+use a salt in the key derivation routines. This is the default.
+
+-nosalt
+don't use a salt in the key derivation routines. This option SHOULD NOT be used except for test purposes or compatibility with ancient versions of OpenSSL and SSLeay.
+
+Perhaps the point is to make this run as fast as possible, and the use of salts would be unjustified, but I'm not sure whether this would leave any kind of pattern in the ciphertext. The folks at the Cryptography Stack Exchange may be able to give us a more thorough explanation on that.
+
+The input is /dev/zero. This is because it really doesn't matter what is being encrypted - the output will be something resembling random data. Zeros are fast to get, and you can get (and encrypt) as much as you want without running out of them.
+
+The output is randomfile.bin. It could also be /dev/sdz and you would randomize a full block device.
+
+But I want to create a file with a fixed size! How do I do that?
+Simple!
+
+dd if=<(openssl enc -aes-256-ctr -pass pass:"$(dd if=/dev/urandom bs=128 count=1 2>/dev/null | base64)" -nosalt < /dev/zero) of=filename bs=1M count=100 iflag=fullblock
+
+Just dd that command with a fixed blocksize (which is 1 MB here) and count. The file size will be blocksize * count = 1M * 100 = 100M.

@@ -1,0 +1,43 @@
+TL;DR - You need option --inplace and if copying between local filesystems you also need --no-whole-file.
+
+If you pass rsync two local paths, it will default to using "--whole-file", and not delta-transfer. Rsync assumes that it can write a completely new file and unlink the old one faster than reading both and calculating the changed blocks. If it doesn't calculate the changes, there won't be block-level changes for btrfs to observe. So, what you're looking for is --no-whole-file, in addition to --inplace. You also get delta-transfer if you requested '-c'.
+
+Here's how you can verify:
+
+$ mkdir a b
+$ dd if=/dev/zero of=a/1 bs=1k count=64
+$ dd if=/dev/zero of=a/2 bs=1k count=64
+$ dd if=/dev/zero of=a/3 bs=1k count=64
+$ rsync -av a/ b/
+sending incremental file list
+./
+1
+2
+3
+
+sent 196831 bytes received 72 bytes 393806.00 bytes/sec
+total size is 196608 speedup is 1.00
+
+Then touch a file and re-sync
+
+$ touch a/1
+$ rsync -av --inplace a/ b/
+sending incremental file list
+1
+
+sent 65662 bytes received 31 bytes 131386.00 bytes/sec
+total size is 196608 speedup is 2.99
+
+You can verify it re-used the inode with "ls -li", but notice it sent a whole 64K bytes. Try again with --no-whole-file
+
+$ touch a/1
+$ rsync -av --inplace --no-whole-file a/ b/
+sending incremental file list
+1
+
+sent 494 bytes received 595 bytes 2178.00 bytes/sec
+total size is 196608 speedup is 180.54
+
+Now you've only sent 494 bytes. You could use strace to further verify if any of the file was written, but this shows it at least used delta-transfer.
+
+Note (see comments) that for local filesystems, --whole-file is assumed (see the man page for rsync). On the other hand, across a network --no-whole-file is assumed, so --inplace on its own will behave as --inplace --no-whole-file.

@@ -1,0 +1,44 @@
+All tasks definitions stored in both
+
+Registry:
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\*
+
+and
+
+Filesystem: C:\Windows\System32\Tasks\*
+
+Security Descriptors exists both on files in filesystem and stored in the registry for each task:
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\<TaskName>\SD
+
+This registry value is in the binary form and it seems that there is no decent UI for it.
+
+You could get retrive it via Powershell and Task Scheduler API (https://docs.microsoft.com/en-us/windows/win32/api/_taskschd/index):
+
+$ts = New-Object -ComObject "Schedule.Service"
+$ts.Connect("localhost")
+$task = $ts.GetFolder("").GetTask("<TaskName>")
+Write-Host $task.GetSecurityDescriptor(0xF)
+
+This method return security descriptor in SDDL format
+
+BUT:
+
+I've got into the same problem and it seems that the problem is not directly related to task permissions, but to hardlinks on tasks created during Windows 10 upgrade
+
+Check folder C:\$WINDOWS.~BT\NewOS\Windows\System32\Tasks_Migrated\ whether it contains hardlinks to task's files in C:\Windows\System32\Tasks
+
+I've removed all hardlinks from C:\$WINDOWS.~BT\NewOS\Windows\System32\Tasks_Migrated\ and after that Unregister-ScheduledTask work as expected.
+
+UPDATE:
+
+I've finally investigated a problem with "broken" tasks permissions in Windows 10. It has nothing common with permissions at all and looks like an unexpected outcome of security patch.
+
+11/06/2019 Microsoft released a patch for CVE-2019-1069. This patch fixed a vulnerability of the Task Scheduler and to exploit it an adversary need to create a hardlink to a file associated with some task.
+
+If this patch installed you can't change/enable/disable/delete Task with Task Scheduler API (schtasks, powershell -ScheduledTask, COM "Schedule.Service") if associated task file in C:\Windows\System32\Tasks\ have any hardlink.
+
+Windows Feature update during installation do "Tasks migration" procedure and create hardlinks to all tasks in the folder C:\$WINDOWS.~BT\NewOS\Windows\System32\Tasks_Migrated\ and this could be a reason why tasks cannot be deleted.
+
+Deleting all hardlinks solves the problem.

@@ -1,0 +1,98 @@
+Background on a sleeping process
+
+You might want to take a look at this Unix & Linux post.
+
+https://unix.stackexchange.com/questions/5642/what-if-kill-9-does-not-work
+
+Specifically this answer, https://unix.stackexchange.com/a/5648/7453.
+
+Excerpt from that post
+
+kill -9 (SIGKILL) always works, provided you have the permission to
+kill the process. Basically either the process must be started by you
+and not be setuid or setgid, or you must be root. There is one
+exception: even root cannot send a fatal signal to PID 1 (the init
+process).
+
+However kill -9 is not guaranteed to work immediately. All signals,
+including SIGKILL, are delivered asynchronously: the kernel may take
+its time to deliver them. Usually, delivering a signal takes at most a
+few microseconds, just the time it takes for the target to get a time
+slice. However, if the target has blocked the signal, the signal will
+be queued until the target unblocks it.
+
+Normally, processes cannot block SIGKILL. But kernel code can, and
+processes execute kernel code when they call system calls. Kernel code
+blocks all signals when interrupting the system call would result in a
+badly formed data structure somewhere in the kernel, or more generally
+in some kernel invariant being violated. So if (due to a bug or
+misdesign) a system call blocks indefinitely, there may effectively be
+no way to kill the process. (But the process will be killed if it ever
+completes the system call.)
+
+...
+
+...
+
+I highly suggest reading the the rest of that answer!
+
+Killing a process that's blocked by a resource (file or network)
+
+Here are 2 things to try.
+
+1. Removing yum's .pid file
+
+Is there a yum lock file present? What happens when you remove that lock file? I think that might allow it to proceed.
+
+rm /var/run/yum.pid
+
+2. Forcing any hanging CLOSE_WAIT TCP connections closed
+
+A CLOSE_WAIT is described as follows:
+
+CLOSE_WAIT
+Indicates that the server has received the first FIN signal from the
+client and the connection is in the process of being closed
+
+So this essentially means that his is a state where socket is waiting for
+the application to execute close()
+
+A socket can be in CLOSE_WAIT state indefinitely until the application
+closes it. Faulty scenarios would be like filedescriptor leak, server
+not being execute close() on socket leading to pile up of close_wait sockets
+
+NOTE: Excerpt from technet website.
+
+There are 2 tools you can try to use to accomplish this.
+
+cutter
+
+Killcx
+
+These tools work by simulating the FIN-ACK-RST exchange that is necessary for a TCP connection to be closed completely.
+
+Killcx works by creating a fake SYN packet with a bogus SeqNum,
+spoofing the remote client IP/port and sending it to the server. It
+will fork a child process that will capture the server response,
+extract the 2 magic values from the ACK packet and use them to send a
+spoofed RST packet. The connection will then be closed.
+
+NOTE: Excerpt from the Killcx website.
+
+Using cutter
+
+Cuts the specific connection between the two ip/port number pairs given.
+
+# cutter ip-address-1 port-1 ip-address-2 port-2
+% cutter 200.1.2.3 22 10.10.0.45 32451
+
+Using Killcx
+
+Cuts connections to remote ip & port.
+
+# killcx remote-ip-address:port
+% killcx 120.121.122.123:1234
+
+Resources
+
+serverfault - How to Forcibly close a socket in time wait

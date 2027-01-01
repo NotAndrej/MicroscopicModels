@@ -1,0 +1,80 @@
+Edit 2020-07-27:
+
+The export part of this solution does not work anymore in Chrome 84 (the settings object used in the script is no longer available). The import script is not very useful without the export part but it should still work for importing an existing JSON file with the settings or for transfering search engine settings from an older version of Chrome/Chromium to the current version.
+
+Here is a simple solution to export and import Chrome search engine settings without using any external tools or editing the registry:
+
+Open the Search Engine Settings page in Chrome (chrome://settings/searchEngines).
+
+Open Chrome Developer Tools.
+
+Shortcut: F12 or Ctrl+Shift+I (on Windows, shortcuts on other platforms may differ).
+
+Manual navigation: Three-dot menu in upper-right corner > More Tools > Developer Tools.
+
+Click Console in the top menu bar of Chrome Developer Tools.
+
+Paste one of the following scripts into the console and press Enter.
+
+To download a JSON file with search engine settings:
+
+(function exportSEs() {
+/* Auxiliary function to download a file with the exported data */
+function downloadData(filename, data) {
+const file = new File([data], { type: 'text/json' });
+const elem = document.createElement('a');
+elem.href = URL.createObjectURL(file);
+elem.download = filename;
+elem.click();
+}
+
+/* Actual search engine export magic */
+settings.SearchEnginesBrowserProxyImpl.prototype.getSearchEnginesList()
+.then((searchEngines) => {
+downloadData('search_engines.json', JSON.stringify(searchEngines.others));
+});
+}());
+
+To import settings from a JSON file created using the script above:
+
+(async function importSEs() {
+/* Auxiliary function to open a file selection dialog */
+function selectFileToRead() {
+return new Promise((resolve) => {
+const input = document.createElement('input');
+input.setAttribute('type', 'file');
+input.addEventListener('change', (e) => {
+resolve(e.target.files[0]);
+}, false);
+input.click();
+});
+}
+
+/* Auxiliary function to read data from a file */
+function readFile(file) {
+return new Promise((resolve) => {
+const reader = new FileReader();
+reader.addEventListener('load', (e) => {
+resolve(e.target.result);
+});
+reader.readAsText(file);
+});
+}
+
+const file = await selectFileToRead();
+const content = await readFile(file);
+const searchEngines = JSON.parse(content);
+searchEngines.forEach(({ name, keyword, url }) => {
+/* Actual search engine import magic */
+chrome.send('searchEngineEditStarted', [-1]);
+chrome.send('searchEngineEditCompleted', [name, keyword, url]);
+});
+}());
+
+Notes
+
+I tested the scripts in Chrome 75.0.3770.100 on Windows 8.1.
+
+The scripts export and import search enines in the Other Search Engines section only but they can easily be tweaked to include default search engines as well.
+
+Do not try to distribute the scripts as bookmarklets, bookmarklets do not execute on chrome:// URLs (been there, done that).

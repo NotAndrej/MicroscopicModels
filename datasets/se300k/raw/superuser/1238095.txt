@@ -1,0 +1,40 @@
+Using macOS, I come to a different conclusion. The key is IPv6. localhost resolves to both IPv6 and IPv4. However, the following command line will cause nc to listen on IPv4:
+
+nc -l -u 6900
+
+The result:
+
+$ lsof -n -i:6900
+COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
+nc 63923 fuzzy 3u IPv4 0xad7f669b928a178b 0t0 UDP *:6900
+
+Now when you use this to “connect”:
+
+nc -u localhost 6900
+
+... it actually connects to IPv6. When you use 127.0.0.1 it will not.
+
+However, it does not connect, because UDP is connectionless. As such, there is no way of knowing whether the remote end of the connection really exists. As such, it cannot detect it should fall back to IPv4. Your messages will be sent, but there is nothing listening for those messages.
+
+When sending, the following can be observed:
+
+$ tcpdump -i lo0 udp port 6900
+tcpdump: verbose output suppressed, use -v or -vv for full protocol decode
+listening on lo0, link-type NULL (BSD loopback), capture size 262144 bytes
+00:46:37.543273 IP6 localhost.54473 > localhost.6900: UDP, length 6
+
+With TCP, it will try to connect on IPv6, determine this isn’t working, and retry with IPv4:
+
+$ tcpdump -i lo0 port 6900
+tcpdump: verbose output suppressed, use -v or -vv for full protocol decode
+listening on lo0, link-type NULL (BSD loopback), capture size 262144 bytes
+00:50:21.495107 IP6 localhost.64306 > localhost.6900: Flags [SEW], seq 1432891337, win 65535, options [mss 16324,nop,wscale 5,nop,nop,TS val 766376063 ecr 0,sackOK,eol], length 0
+00:50:21.495136 IP6 localhost.6900 > localhost.64306: Flags [R.], seq 0, ack 1432891338, win 0, length 0
+00:50:21.495231 IP localhost.64307 > localhost.6900: Flags [S], seq 307818799, win 65535, options [mss 16344,nop,wscale 5,nop,nop,TS val 766376063 ecr 0,sackOK,eol], length 0
+00:50:21.495283 IP localhost.6900 > localhost.64307: Flags [S.], seq 4254625238, ack 307818800, win 65535, options [mss 16344,nop,wscale 5,nop,nop,TS val 766376063 ecr 766376063,sackOK,eol], length 0
+00:50:21.495295 IP localhost.64307 > localhost.6900: Flags [.], ack 1, win 12759, options [nop,nop,TS val 766376063 ecr 766376063], length 0
+00:50:21.495306 IP localhost.6900 > localhost.64307: Flags [.], ack 1, win 12759, options [nop,nop,TS val 766376063 ecr 766376063], length 0
+
+You can force nc to use IPv4:
+
+nc -4u localhost 6900

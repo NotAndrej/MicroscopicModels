@@ -1,0 +1,57 @@
+Bridges made easy:
+
+There is a project on sourceforge made just for your situation. http://sourceforge.net/projects/bridger/ It even comes as a deb package.
+
+With regard to 'dropping' packets:
+
+Did you check to see if iptables is set to default drop? sudo iptables --list should say "ACCEPT, ACCEPT, ACCEPT" for a box of this type. If that's the issue turn it off.
+
+Are you even forwarding the packets, bro? Make sure the line "net.ipv4.ip_forward=1" is NOT commented in /etc/sysctl.conf (it is by default), then restart your networking.
+
+Promiscuous mode is not supported by your wireless dongle. (meaning it can't accept packets that are not destined for it)
+
+Pure Bridge vs. Shared Bridge:
+
+iface br0 inet dhcp indicates a shared bridge, meaning that the bridge itself gets an ip and can be an endpoint for traffic.
+
+A pure bridge does not get an ip address and only forwards traffic between the two interfaces
+
+Shared Bridge Sample /etc/network/interfaces config file (Debian/Ubuntu)
+
+# This file describes the network interfaces available on your system
+# and how to activate them. For more information, see interfaces(5).
+
+# The loopback network interface
+auto lo
+iface lo inet loopback
+
+# Bridge between eth0 and wlan0
+auto br0
+iface br0 inet dhcp
+pre-up ip link set eth0 down
+pre-up ip link set wlan0 down
+pre-up brctl addbr br0
+pre-up brctl addif br0 eth0 wlan0
+pre-up ip addr flush dev eth0
+pre-up ip addr flush dev wlan0
+post-down ip link set eth0 down
+post-down ip link set wlan0 down
+post-down ip link set br0 down
+post-down brctl delif br0 eth0 wlan0
+post-down brctl delbr br0
+
+Restart the network: sudo /etc/init.d/networking restart After making complex network configuration changes its easier to just reboot rather than make sure everything restarted properly in the reboot.
+
+You think you have routing issues:
+
+Eliminate DNS as a cause by testing with ping 8.8.8.8. If this works, then you probably have a DNS issue in your network.
+
+Check your gateway with sudo ip route hopefully you see default via 192.168.1.1 dev br0 proto dhcp (assuming your gateway is 192.168.1.1). If it's missing or wrong, fix it sudo ip route add default via 192.168.1.1. Test again: ping 8.8.8.8
+
+Renew your shared bridge ip with dhclient br0 and retest with ping 8.8.8.8
+
+Check your 'slave' interfaces with ifconfig and make sure eth0 and wlan0 do NOT have ip addresses. They are a part of the bridge now. If they do, make sure you remove them from all the config files, set them to static 0.0.0.0 or something.
+
+If NONE of this works, try that debian bridging app, and if that doesn't work then your wireless dongle doesn't support promiscuous mode. (see above)
+
+If it works at any time here, reboot and make sure it still works.

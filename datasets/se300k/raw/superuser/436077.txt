@@ -1,0 +1,81 @@
+Note
+
+Because Firefox must be closed to perform this procedure, be sure to open this page in another web browser or print it out before proceeding.
+
+After hours of work trying to recover the Places database, even reading the Firefox source code, I've managed to succeed. Here's how I did it:
+
+Download the latest version of the SQLite shell and extract it into your profile folder. On Windows Vista and Windows 7, it is in the C:\Users\<username>\AppData\Roaming\Mozilla\Firefox\Profiles\<code>.default folder.
+
+Close Firefox if it is running.
+
+The Places database is in the places.sqlite file. If the file was replaced due to corruption, use the places.sqlite.corrupt file for recovery. Create a backup copy of the file, named places.sqlite.bak or places.sqlite.corrupt.bak.
+
+Use the SQLite shell to open the database file (sqlite3 places.sqlite or sqlite3 places.sqlite.corrupt), then enter:
+
+.output dump.sql -- sends output to file dump.sql
+.dump -- dumps database to file
+
+Because the database is corrupt, the resulting database dump is not complete, and not all of the recoverable data have been retrieved. To determine where the error occurred, search for the word ERROR (all caps) in an SQL comment inside the dump file dump.sql (I used Notepad++ to do this), and read the SQL INSERT command above it to determine the table in question. In my case, the damaged table is moz_places. (A description of the tables found in the Places database can be found here, which includes an outdated ER diagram.) I'll explain how to recover additional data from this table only; the following procedure is probably not applicable for the other tables, so skip these sub-steps if a table other than moz_places is involved.)
+
+Each row in the moz_places table has an ID. The rows are dumped from the table following the order of this ID.1 The ID is the first value following the opening parenthesis in the INSERT statement. The area where the database is damaged is likely to be a small block of rows in this table; the idea here is to skip this damaged area and recover as much data as possible. The start area of such a block is represented in the dump as the row before the ERROR comment appears. Using the ID for this row, we can determine where the database is damaged. We do so by using SELECT statements with the ID as a condition; this process takes some trial and error. For example, if the last ID before the error was 49999, and the error follows, the damaged block starts at ID 50000. Use statements like:
+
+-- suppress unnecessary output
+-- the following command is for Windows systems
+-- for Linux and other Unix and Unix-like systems, use .output /dev/null
+.output NUL
+
+SELECT id FROM moz_places WHERE id >= 50100;
+
+Adjust the value following the id >= and repeat the above SELECT command until you find the smallest value that does not cause SQLite to output an error. This is the ID that refers to the row starting from which we can recover additional data. Let's assume this ID is 50200. To dump this data, enter:
+
+.output dump2.sql
+.mode insert
+SELECT * FROM moz_places WHERE id >= 50200;
+
+-- restore normal output behavior
+.output stdout
+.mode list
+
+Note that the INSERT statements in the dump2.sql file begins with INSERT INTO table VALUES, so use the find and replace feature in your text editor to replace all instances of this string with INSERT INTO moz_places VALUES.
+
+Copy the entire contents of the dump2.sql file and paste it into the dump.sql file where the ERROR comment appears.
+
+Replace the ROLLBACK; -- due to errors at the end of the file with COMMIT;.
+
+Add the following code to the top of the dump.sql file. Replace <version> with the correct value, which is required for Firefox to determine the database schema version based on the version of Firefox, as follows (this can be found in the Firefox source file toolkit/components/places/Database.cpp):
+
+Firefox 52: schema version 35
+
+Firefox 53: schema version 36
+
+Firefox 57: schema version 39
+
+Firefox 58: schema version 41
+
+Firefox 60: schema version 43
+
+Firefox 61: schema version 47
+
+Firefox 62: schema version 52
+
+Firefox 69: schema version 53
+
+PRAGMA user_version=<version>;
+PRAGMA journal_mode = truncate;
+PRAGMA page_size = 32768;
+VACUUM;
+PRAGMA journal_mode = wal;
+
+Exit the SQLite shell, delete places.sqlite, then start the SQLite shell creating a empty places.sqlite database using sqlite3 places.sqlite. Type .read dump.sql to load the SQL dump into the database.
+
+Start Firefox and confirm that your history and location bar are functioning as intended. Once you have confirmed that everything is OK, remove the database dump files and SQLite shell executable from the profile folder.
+
+More relevant information can be found on the following pages:
+
+http://kb.mozillazine.org/Locked_or_damaged_places.sqlite
+
+http://www.sqlite.org/pragma.html
+
+A simplified procedure is described in this MDN article but I have not tested it. Nonetheless, I've incorporated updated PRAGMA commands from that article.
+
+1 SQL does not normally guarantee that database output will be given in any order unless you use the ORDER BY clause. However, ORDER BY will likely fail to produce any output on a corrupted database (as SQLite will need to read the entire table before it can produce any output). As far as I know, Firefox always writes moz_places table entries with sequential IDs, so we can assume that all output is ordered by ID.

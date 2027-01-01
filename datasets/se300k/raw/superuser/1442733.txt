@@ -1,0 +1,78 @@
+I've come up with a lengthy but comprehensive script for this that removes all tiles, even those for apps that haven't been installed (Candy Crush, Netflix, etc.).
+Copy the contents below and run from a PowerShell ISE window executed as Administrator.
+
+It will remove all titles for the current logged user, plus it optionally do the same for all new users in the computer - see below.
+
+#Requires -RunAsAdministrator
+
+$START_MENU_LAYOUT = @"
+<LayoutModificationTemplate xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout" xmlns:start="http://schemas.microsoft.com/Start/2014/StartLayout" Version="1" xmlns:taskbar="http://schemas.microsoft.com/Start/2014/TaskbarLayout" xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification">
+<LayoutOptions StartTileGroupCellWidth="6" />
+<DefaultLayoutOverride>
+<StartLayoutCollection>
+<defaultlayout:StartLayout GroupCellWidth="6" />
+</StartLayoutCollection>
+</DefaultLayoutOverride>
+</LayoutModificationTemplate>
+"@
+
+$layoutFile="C:\Windows\StartMenuLayout.xml"
+
+#Delete layout file if it already exists
+If(Test-Path $layoutFile)
+{
+Remove-Item $layoutFile
+}
+
+#Creates the blank layout file
+$START_MENU_LAYOUT | Out-File $layoutFile -Encoding ASCII
+
+$regAliases = @("HKLM", "HKCU")
+
+#Assign the start layout and force it to apply with "LockedStartLayout" at both the machine and user level
+foreach ($regAlias in $regAliases){
+$basePath = $regAlias + ":\SOFTWARE\Policies\Microsoft\Windows"
+$keyPath = $basePath + "\Explorer"
+IF(!(Test-Path -Path $keyPath)) {
+New-Item -Path $basePath -Name "Explorer"
+}
+Set-ItemProperty -Path $keyPath -Name "LockedStartLayout" -Value 1
+Set-ItemProperty -Path $keyPath -Name "StartLayoutFile" -Value $layoutFile
+}
+
+#Restart Explorer, open the start menu (necessary to load the new layout), and give it a few seconds to process
+Stop-Process -name explorer
+Start-Sleep -s 5
+$wshell = New-Object -ComObject wscript.shell; $wshell.SendKeys('^{ESCAPE}')
+Start-Sleep -s 5
+
+#Enable the ability to pin items again by disabling "LockedStartLayout"
+foreach ($regAlias in $regAliases){
+$basePath = $regAlias + ":\SOFTWARE\Policies\Microsoft\Windows"
+$keyPath = $basePath + "\Explorer"
+Set-ItemProperty -Path $keyPath -Name "LockedStartLayout" -Value 0
+}
+
+#Restart Explorer and delete the layout file
+Stop-Process -name explorer
+
+# Uncomment the next line to make clean start menu default for all new users
+#Import-StartLayout -LayoutPath $layoutFile -MountPath $env:SystemDrive\
+
+Remove-Item $layoutFile
+
+In addition, this script can be used in a few other ways:
+
+To apply to new users:
+
+a. Uncomment the said line in the script
+
+To apply a customized layout
+
+a. Customize your start layout exactly how you want it
+
+b. Export it using this MS guide: https://docs.microsoft.com/en-us/windows/configuration/customize-and-export-start-layout
+
+c. Replace $START_MENU_LAYOUT with your exported XML (making sure to escape characters properly)
+
+That should take care of all cases mentioned in the original question.

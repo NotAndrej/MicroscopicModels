@@ -1,0 +1,38 @@
+It seems to me that you need to do this in three steps:
+
+Check the input aspect ratio
+
+Scale videos with a DAR > 7/4 width-wise (change the width to 700, and scale the height to keep the aspect ratio), and scale those with DAR < 7/4 height-wise
+
+Pad the video so that it fits in the 700:400 space.
+
+FFmpeg/avconv can do the scaling/padding with video filters in a single step, transcoding only once. For example, to take a 16:9 video, scale it width-wise, and then letterbox the results:
+
+ffmpeg -i input.avi -filter:v 'scale=700:-1,pad=700:400:(ow-iw)/2:(oh-ih)/2' \
+-c:v libx264 -b:v 2000k -bufsize 20M -c:a aac -strict experimental -ar 44100 -b:a 256k output.mp4
+
+...but for the first step (detecting the aspect ratio and comparing it to the 7:4 you require) you'll have to use a script of some kind.
+
+ffprobe input.avi 2>&1 | sed -n '/Video:/s/.*DAR \([0-9]*:[0-9]*\)].*/\1/p'
+
+...will get you the video's aspect ratio, which will look like '16:9' or '4:3'. In a bash script, I'd use something like:
+
+#!/bin/bash
+
+## Get the aspect ratio in the form x/y
+dar=$(ffprobe test0.mp4 2>&1 | sed -n '/Video:/s/.*DAR \([0-9]*:[0:9]*\)].*/\1/p' | sed 's|:|/|')
+## use bc to do x/y*100 (bash can't handle floats)
+DAR=$(bc <<< 'scale=2; $dar*100')
+
+## ${DAR%.00} will remove the trailing .00 left by bc
+if [ ${DAR%.00} -ge 175 ]; then
+ffmpeg -i "$1" -filter:v 'scale=700:-1,pad=700:400:(ow-iw)/2:(oh-ih)/2' \
+-c:v libx264 -b:v 2000k -bufsize 20M -c:a aac -strict experimental -ar 44100 -b:a 256k "${1%.*}.mp4
+else
+ffmpeg -i "$1" -filter:v 'scale=-1:400,pad=700:400:(ow-iw)/2:(oh-ih)/2' \
+-c:v libx264 -b:v 2000k -bufsize 20M -c:a aac -strict experimental -ar 44100 -b:a 256k "${1%.*}.mp4
+fi
+
+exit 0
+
+Obviously you'll have to adapt it to your needs.

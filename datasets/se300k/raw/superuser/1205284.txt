@@ -1,0 +1,30 @@
+You can power off the machine immediately without syncing disks by writing "o" to /proc/sysrq-trigger as root, or as any user with write permissions on that file.
+
+As a shell script it would look something like
+
+#!/bin/sh
+echo o >/proc/sysrq-trigger
+
+There is a sysctl option about sysrq, but option only affects triggering by keyboard.
+
+If you would like to restart immediately instead of powering off, you can send "b" instead of "o"; but keep in mind that while sysrq-trigger is the fastest way to shut down, there may be faster ways to restart.
+Board firmware (BIOS/UEFI) can take a lot of time to reinitialize hardware, so it is usually faster to use kexec to effect the restart, because the hardware remains initialized.
+
+If you're on a systemd-based system, loaded with systemd-boot, you can run
+
+systemctl kexec --force
+
+and it will boot into your current kernel without shutting down services. It will unmount writable filesystems, but it will not do anything to read-only filesystems. This is likely to be faster than using sysrq, since it doesn't involve a POST or any other time spent in the board firmware.
+
+If you are on a non-systemd system, or used a bootloader other than systemd-boot, you may want to use kexec more directly. You will need to find the paths to your your desired initramfs and kernel image. It will look something like
+
+kexec -l /boot/vmlinuz-linux --initrd=/boot/initramfs-linux.img --reuse-cmdline
+kexec -e
+
+but in your case you will substitute those paths for the desired initramfs and kernel paths. These happen to be the default ones on Arch Linux.
+
+On my system, with 128GiB of memory in eight modules, 16 cores and 32 hardware threads, two GPUs, and a lot of on-board peripherals to initialize. systemctl kexec (without --force) takes less than a quarter as much time as rebooting with sysrq-trigger.
+
+As you probably know, this is not recommended in any case where you have a filesystem that is mounted as writable, even if you don't think you've written anything important to that filesystem while it was mounted. Even if you do not care about the integrity of data on that filesystem, shutting down or restarting like this can make booting up slower.
+
+Make sure that none of your persistent filesystems are mounted as writable.

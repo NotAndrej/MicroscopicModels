@@ -1,0 +1,91 @@
+The permissions of the symlink itself are irrelevant. You couldn't even change them if you tried.
+
+What matters are permissions of the underlying file.
+
+It is fine to have directories in your PATH include symlinks to executables.
+In fact, it is likely that many executables in your PATH are symlinks. For example, on debian/ubuntu-like systems:
+
+$ ls -l /bin/sh
+lrwxrwxrwx 1 root root 4 Jan 23 2017 /bin/sh -> dash
+
+Documentation
+
+From man chmod:
+
+chmod never changes the permissions of symbolic links; the
+chmod system call cannot change their permissions. This is
+not a problem since the permissions of symbolic links are never
+used. However, for each symbolic link listed on the command
+line, chmod changes the permissions of the pointed-to file. In
+contrast, chmod ignores symbolic links encountered during
+recursive directory traversals. [Emphasis added.]
+
+Example
+
+The shell has a test, -x, to determine if a file is executable. Let's try that:
+
+$ ls -l
+total 0
+lrwxrwxrwx 1 john1024 john1024 7 Dec 12 23:36 foo -> foobar1
+-rw-rw---- 1 john1024 john1024 0 Dec 12 23:36 foobar1
+$ [ -x foo ] && echo foo is executable
+$ chmod +x foobar1
+$ [ -x foo ] && echo foo is executable
+foo is executable
+
+So, just like you found with which, the shell does not consider a softlink executable unless the underlying file is executable.
+
+How which works
+
+On a Debian system, which is a shell script. The relevant section of the code is:
+
+case $PROGRAM in
+*/*)
+if [ -f "$PROGRAM" ] && [ -x "$PROGRAM" ]; then
+puts "$PROGRAM"
+RET=0
+fi
+;;
+*)
+for ELEMENT in $PATH; do
+if [ -z "$ELEMENT" ]; then
+ELEMENT=.
+fi
+if [ -f "$ELEMENT/$PROGRAM" ] && [ -x "$ELEMENT/$PROGRAM" ]; then
+puts "$ELEMENT/$PROGRAM"
+RET=0
+[ "$ALLMATCHES" -eq 1 ] || break
+fi
+done
+;;
+esac
+
+As you can see, it uses the -x test to determine is a file is executable.
+
+POSIX specifies the -x test as follows:
+
+-x pathname
+True if pathname resolves to an existing directory entry for a file for which permission to execute the file (or search
+it, if it is a directory) will be granted, as defined in File Read,
+Write, and Creation. False if pathname cannot be resolved, or if
+pathname resolves to an existing directory entry for a file for which
+permission to execute (or search) the file will not be granted. [Emphasis added.]
+
+So, POSIX checks what the pathname resolves to. In other words, it accepts symlinks.
+
+POSIX exec function
+
+The POSIX exec function follows symlinks. The POSIX spec goes on at length to specify error conditions it may report if symlinks are circular or too deep, such as:
+
+[ELOOP]
+A loop exists in symbolic links encountered during
+resolution of the path or file argument.
+
+[ELOOP]
+More
+than {SYMLOOP_MAX} symbolic links were encountered during resolution
+of the path or file argument.
+[ENAMETOOLONG]
+As a result of
+encountering a symbolic link in resolution of the path argument, the
+length of the substituted pathname string exceeded {PATH_MAX}.

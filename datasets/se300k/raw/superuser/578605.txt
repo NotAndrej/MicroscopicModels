@@ -1,0 +1,36 @@
+With the help of a GhostScript developer in this bug report, I was able to solve the /N problem. Lessons learned:
+
+The GhostScript doc referenced in my question is out of date. The current doc, here, says that ProcessColorModel=DeviceRGB is okay.
+
+ICC profiles describe a color space. Some valid color spaces are GRAY, RGB, and CMYK. You can check the color space of an ICC profile using the free ICC Profile Inspector.
+
+In the section of the PDF file causing validation errors, /N represents the number of colorants.
+
+The PDFA_def.ps file emits the /N value. The sample included with Ghostscript 9.07 only emits /N 1 (for ProcessColorModel=DeviceGray) or /N 4 (for any other ProcessColorModel).
+
+My original test specified ProcessColorModel=DeviceCMYK which caused /N 4, but used an ICC profile describing an RGB color space. The validators correctly caught this discrepancy: I promised 4 colors but only described 3.
+
+Most ICC profiles that I found for displays and office printers describe an RGB color space. (CMYK seems more specific to high-end printing presses and certain kinds of paper.) For my purposes, RGB is preferable. The following batch file converts a PDF file to PDF/A-1b with an RGB color space:
+
+gswin32c ^
+-dPDFA ^
+-dNOOUTERSAVE ^
+-sProcessColorModel=DeviceRGB ^
+-dUseCIEColor ^
+-sDEVICE=pdfwrite ^
+-o %2 ^
+-dPDFACompatibilityPolicy=1 ^
+"C:\Program Files (x86)\gs\gs9.07\mylib\PDFA_def.ps" ^
+%1
+
+In PDFA_def.ps, specify an ICC profile that describes an RGB color space, and change the section for defining an ICC profile as follows:
+
+% Define an ICC profile :
+
+[/_objdef {icc_PDFA} /type /stream /OBJ pdfmark
+[{icc_PDFA} <</N systemdict /ProcessColorModel get /DeviceGray eq {1} {systemdict /ProcessColorModel get /DeviceRGB eq {3} {4} ifelse} ifelse >> /PUT pdfmark
+[{icc_PDFA} ICCProfile (r) file /PUT pdfmark
+
+The long line includes a nested ifelse statement that will detect ProcessColorModel=DeviceRGB and emit the appropriate /N 3. The resulting file should pass validation at pdf-tools.com.
+
+Update: I've created a somewhat more capable batch program and published it in a blog post: Batch Convert PDF to PDF/A.

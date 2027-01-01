@@ -1,0 +1,31 @@
+I hacked together this little proxy server to only download missing files. Just set up your /etc/hosts file to point sites you want to cache at 127.0.0.1 and those you want to block at 0.0.0.0
+
+#!/bin/sh
+nc -ll -p 80 -e sh -c '
+while read A B DUMMY
+do
+case "$A" in
+[Gg][Ee][Tt])
+FULL=$B #full path of the file
+F=${FULL##*/}
+F=${F%%\?*} #file name only
+#if we have it cat it back to browser
+[ -f "$F" ] && cat "$F" && break
+;;
+[Hh][Oo][Ss][Tt]*)
+[ -f "$F" ] && break #file already exists
+HOST=${B:0:$((${#B}-1))} #the host name
+#resolve by DNS first so we can cache it
+sed -i "s/hosts:\t\tfiles /hosts:\t\t/g" /etc/nsswitch.conf
+wget -t 0 -q --no-dns-cache $HOST$FULL
+#got it now revert to checking host file 1st
+sed -i "s/hosts:\t\t/hosts:\t\tfiles /g" /etc/nsswitch.conf
+#cat the file because I didn't think to wget through tee
+cat "$F"
+break
+;;
+esac
+done
+'
+
+Note that it puts all files in one directory, so it may cause version conflicts. (I did this intentionally so I wouldn't have 500 copies of jquery)

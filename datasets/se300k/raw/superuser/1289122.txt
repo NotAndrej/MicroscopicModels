@@ -1,0 +1,56 @@
+This question is among the top results on Google for "How to resize the EFI System Partition" (unsurprising, given that's the question title), however the current answers here, though containing good advice for the OP's situation and generally useful information, do not actually attempt to answer that question as stated. My previous rather terse (now deleted) attempt to answer that question was downvoted, so here's a more thorough one.
+
+There's a good chance that you're reading this because you've tried the obvious thing (use gparted) and got the error "GNU Parted cannot resize this partition to this size. We're working on it!". You may have also tried doing it from within Windows (using Disk Management), only to discover that Windows refuses to perform any operations with the ESP at all.
+
+Well, the next best thing to actually resizing the partition is to recreate it. Here are the detailed steps for doing this:
+
+If you are resizing the ESP of the disk you're booting on, ensure you have some bootable rescue media on hand that you can use to repair your system in case things go wrong. Having a backup of your data before doing any disk partitioning operations is a good idea in general.
+
+If you are enlarging the ESP, make room by moving or resizing any partitions directly following it, using your favorite partitioning tool (e.g. gparted).
+
+Mount the ESP (if it's not mounted already, e.g. on /boot or /boot/efi):
+
+# mount /dev/sdx1 /mnt # replace sdx1 with ESP
+
+Make a backup of its contents:
+
+# mkdir ~/esp
+# rsync -av /mnt/ ~/esp/
+
+Unmount the ESP:
+
+# umount /mnt
+
+Delete and recreate the ESP:
+
+# gdisk /dev/sdx # replace sdx with disk containing ESP
+p (list partitions)
+(ensure the ESP is the first partition)
+d (delete partition)
+1 (select first partition)
+n (create partition)
+Enter (use default partition number, should be 1)
+Enter (use default first sector, should be 2048)
+Enter (use default last sector, should be all available space)
+EF00 (hex code for EFI system partition)
+w (write changes to disk and exit)
+
+Format the ESP:
+
+# partprobe /dev/sdx
+# mkfs.fat -F32 /dev/sdx1
+
+Restore the ESP's contents:
+
+# mount /dev/sdx1 /mnt
+# rsync -av ~/esp/ /mnt
+
+Update EFI entry in /etc/fstab
+
+# blkid | grep EFI
+# nano /etc/fstab
+UUID=XXXX-XXXX /boot vfat umask=0077 0 2 # Replace with UUID from blkid
+
+If you use GRUB, you may need to update or regenerate its configuration file (/boot/grub/grub.cfg), e.g. by running update-grub.
+
+That should be everything. I've successfully used the above procedure to resize the ESP for a Windows installation whose ESP was too small (50 MB) to allow Windows to upgrade to Fall Creators' Update (before resizing the ESP, Windows Update failed with error 0x8E5E03FB, and the Update Assistant with error 0xc1900200).

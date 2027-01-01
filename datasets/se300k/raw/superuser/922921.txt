@@ -1,0 +1,114 @@
+There are various ways to remove the GWX promotion "interactively" (in GUI mode).
+
+However, I prefer to do it programmatically / the scripted way.
+
+On my Win7 environments (in "workgroup" mode) I'm using the below scripts to achieve the following:
+
+"uninstall" any suspect windows update
+
+"hide" it from future update runs
+
+"BlockWindows10.bat":
+
+ECHO OFF
+REM --- remember to invoke from ELEVATED command prompt!
+REM --- or start the batch with context menu "run as admin".
+SETLOCAL
+
+REM --- (as of 2015-09-07):
+REM KB3035583 - GWX Update installs Get Windows 10 app in Windows 8.1 and Windows 7 SP1
+REM KB3021917 - Update to Windows 7 SP1 for performance improvements
+REM KB3012973 - Upgrade to Windows 10 Pro
+
+REM --- no longer blocking:
+REM KB2952664 - Compatibility update for upgrading Windows 7
+REM KB2976978 - Compatibility update for Windows 8.1 and Windows 8
+REM KB3022345 - Telemetry [Replaced by KB3068708]
+REM KB3068708 - Update for customer experience and diagnostic telemetry
+
+REM --- uninstall updates
+echo uninstalling updates ...
+start "title" /b /wait wusa.exe /kb:3021917 /uninstall /quiet /norestart
+echo - next
+start "title" /b /wait wusa.exe /kb:3035583 /uninstall /quiet /norestart
+echo - done.
+timeout 10
+
+REM --- hide updates
+echo hiding updates ...
+start "title" /b /wait cscript.exe "%~dp0HideWindowsUpdates.vbs" 3021917 3035583 3012973
+echo - done.
+
+echo ... COMPLETED (please remember to REBOOT windows, now)
+pause
+REM --- EOF
+
+"HideWindowsUpdates.vbs" (Kudo https://serverfault.com/a/341318):
+
+'// Inspired by Colin Bowern: https://serverfault.com/a/341318
+If Wscript.Arguments.Count < 1 Then
+WScript.Echo "Syntax: HideWindowsUpdates.vbs [KB1] [KB2] ..." & vbCRLF & _
+" - Example1: HideWindowsUpdates.vbs 3035583" & vbCRLF & _
+" - Example2: HideWindowsUpdates.vbs 3035583 3012973"
+WScript.Quit 1
+End If
+
+Dim objArgs
+Set objArgs = Wscript.Arguments
+Dim updateSession, updateSearcher
+Set updateSession = CreateObject("Microsoft.Update.Session")
+Set updateSearcher = updateSession.CreateUpdateSearcher()
+
+Wscript.Stdout.Write "Searching for pending updates..."
+Dim searchResult
+Set searchResult = updateSearcher.Search("IsInstalled=0")
+
+Dim update, kbArticleId, index, index2
+WScript.Echo CStr(searchResult.Updates.Count) & " found."
+For index = 0 To searchResult.Updates.Count - 1
+Set update = searchResult.Updates.Item(index)
+For index2 = 0 To update.KBArticleIDs.Count - 1
+kbArticleId = update.KBArticleIDs(index2)
+
+For Each hotfixId in objArgs
+If kbArticleId = hotfixId Then
+If update.IsHidden = False Then
+WScript.Echo "Hiding update: " & update.Title
+update.IsHidden = True
+Else
+WScript.Echo "Already hiddn: " & update.Title
+End If
+End If
+Next
+
+Next
+Next
+'// EOF
+
+Notes:
+
+Use at your own risk
+
+Invoke the *.bat as "elevated"
+
+Remember to reboot Windows after the script has completed
+
+From time to time Microsoft releases a new revision of a particular update - it's then required to hide it again
+
+Feel free to revise or extend the list of suspicious updates
+
+Edit1:
+
+To answer the question in the comments section: by "suspicious" update (in the context of the current superuser question) I mean any update that "just" tries to promote Windows 10.
+
+As opposed to a "real" update for the current Windows OS: to fix security issues / particular malfunctions or improve / introduce certain functionality.
+
+Edit2:
+
+In addition you may want to add the following registry tweaks:
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\Gwx]
+"DisableGwx"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\OSUpgrade]
+"ReservationsAllowed"=dword:00000000

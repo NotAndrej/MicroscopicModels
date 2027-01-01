@@ -1,0 +1,52 @@
+As of today (2016-07-12, vagrant 1.8.4), if you want to run your own catalog in a manual way (that is, manually updating the boxes and editing the metadata.json file), but still have it behave like an actual catalog, keep in mind the following things:
+
+There is no need for the file to be named "metadata.json". It can be named anything, as long as it contains the expected values. I'm using metadata.json here to clarify the steps further below.
+
+each metadata.json file can only contain one single box. It can have multiple versions, and each version can have multiple providers (virtualbox, vmware, libvirt). If you need to have more than one box (say, fedora and ubuntu) you need two different metadata files.
+
+Vagrant expects the metadata.json file to have a type of application/json (as Nicholas Hinds mentioned above. If your webserver does not return it (or, returns text/plain), vagrant will assume it's an actual box file, and try to parse it (and fail miserably).
+
+Hashicorp's Atlas (what used to be Vagrant Cloud) is the exception to this, as the redirects lead you to content served as text/html. My best guess for this is it has something to do with the redirects (more on this below).
+
+The box file does not need to be on the same place as the metadata file. You can have your metadata file in a local webserver, and the box in Amazon S3, no problem with that.
+
+So, as far as I got, I found the easiest way to get this working on a webserver and still have pretty normal functionality is to do this:
+
+On your webhost, create a file and directory structure similar to this:
+
+d wwwroot/
+d wwwroot/boxes
+d wwwroot/boxes/yourname
+f wwwroot/boxes/yourname/.htaccess
+d wwwroot/boxes/yourname/box1
+f wwwroot/boxes/yourname/box1/metadata.json
+f wwwroot/boxes/yourname/box1/box1-$version1-$provider.box
+f wwwroot/boxes/yourname/box1/box1-$version2-$provider.box
+f wwwroot/boxes/yourname/box1/box1-$version2-$otherprovider.box
+d wwwroot/boxes/yourname/box2
+f wwwroot/boxes/yourname/box2/metadata.json
+f wwwroot/boxes/yourname/box2/box2-$version1-$provider.box
+(... etc)
+
+(this layout means that your "metadata.json" for box1 will have to have it's URLs pointing to something like http://yourhost/boxes/yourname/box1/box1-$version1-$provider.box)
+
+On your .htaccess, make sure that metadata.json is set for Directory index. The rest is optional, for negative cache and hiding the actual contents:
+
+Header unset Pragma
+FileETag None
+Header unset ETag
+DirectoryIndex metadata.json
+IndexIgnore *
+Header set Cache-Control "max-age=0, no-cache, no-store, must-revalidate, private"
+Header set Pragma "no-cache"
+Header set Expires "Wed, 11 Jan 1984 05:00:00 GMT"
+
+On your environment, export the VAGRANT_SERVER_URL pointing to your webhost. Note no trailing slash!
+
+export VAGRANT_SERVER_URL="http://yourhost/boxes"
+
+With this in place (and all the files with the correct contents), you can go and add your box directly:
+
+vagrant box add yourname/box1
+
+Since metadata.json is the index file for the box1 directory, it should redirect the contents right to it, vagrant will pick it up, interpret the metadata and download the appropriate box.

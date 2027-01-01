@@ -1,0 +1,23 @@
+Without knowledge, I would normally expect SATA, SCSI and USB Mass Storage to be driven by different drivers. In Linux however, the SCSI subsystem drives all of them.
+
+Well, USB Mass Storage is literally SCSI under the hood; it uses the actual SCSI command set, merely over another transport. (Even more so if your disk supports UAS, which stands for "USB-Attached SCSI", but it applies just as much to the basic BOT storage devices.) Which means, yes, your external USB-SATA disk enclosures are translating the commands between ATA and SCSI (with a special 'ATA passthrough' command for things like SMART access).
+
+(And if you ever had one of those FireWire HDDs or iPods back in the day, those were SBP-2 devices, which is again SCSI. It's a pretty versatile command set.)
+
+SATA support goes through SCSI because at the time SATA was introduced, the existing Linux PATA subsystem (which dated to the earliest days of Linux) was kind of garbage in comparison to the robust SCSI subsystem, and SATA was already somewhat closer to SCSI in terms of capabilities – queueing, tagged commands, etc. – so treating AHCI as a weird kind of SCSI controller (with a SCSI-ATA translation layer, "libata") likely offered much better performance than treating it as a weird kind of PATA controller.
+
+(Indeed even many Windows systems at the time had vendor SATA drivers that presented the SATA AHCI controller as if it were an SCSI controller, before Windows gained native AHCI support – e.g. Windows XP knew SCSI but not AHCI.)
+
+This support uses the official SCSI-to-ATA translation document produced by the T10 working group responsible for SCSI, and apparently most if not all things have a 1:1 translation so I think it's not nearly as much of a hack as it would seem. Still, it seems that at the time this was thought to be a temporary solution, with plans to make a new Linux subsystem for SATA devices, but that never happened; I guess 'libata' (the translation layer) turned out to work better than expected.
+
+(And as a last note, all ATA CD/DVD drives use the "ATAPI" protocol – which is just SCSI inside ATA packets. Again, even on Windows, you'll see nearly all CD/DVD-burning software list CD/DVD drives as if they were SCSI devices, because in a sense they are.)
+
+Why aren't NVMe and PATA support part of the SCSI subsystem?
+
+PATA support is part of that. For many years now, even PATA disks have been showing up as /dev/sd* devices via the 'libata' SCSI-ATA translation rather than actual PATA /dev/hd* devices. The "legacy" PATA drivers were completely removed from Linux in recent months, but they haven't been in use for a long time.
+
+As for NVMe, I assume it is the same as what was mentioned in the T10 mailing list message regarding SATA, where a separate subsystem was the eventual goal in the first place... and given that NVMe was designed as a successor to both ATA and SCSI several decades later, there might have been just too many differences for it to be practical, e.g. the extremely deep queues that NVMe allows compared to what SCSI was designed for.
+
+That is to say, libata worked well because PATA/SATA was a subset of SCSI capabilities, whereas NVMe is more of a superset.
+
+(The NVMe subsystem originally did have a similar kind of SCSI translation but that eventually was removed; the commit message claims it was in part due to significant differences between the two.)

@@ -1,0 +1,80 @@
+For people like me coming from Google: Yes, it is possible to do this with Windows, without any third-party tools. Tested with Windows 10 Pro x64. I used this procedure to move both the EFI System Partition and the System Reserved partition. It should work on Windows 8 as well.
+
+If your primary drive lacks space, first you'll need to shrink your C: partition (or equivalent). I'm using 260 MB in this example as that's what newer drives require, but older drives with smaller sectors only require 100 MB. If you don't need to make space, take note of the comments that indicate which steps you should skip.
+
+While you're at it, you probably want to move your System Reserved partition. These are typically 1000 MB and store useful Windows metadata. You may find that some Windows features don't work without a System Reserved partition. I've included the steps for creating such a partition on your primary drive and marked those steps with comments. It should be easy to exclude those steps if you'd rather skip them, but you'll need to alter the numbers when shrinking (e.g., 260 MB instead of 1260 MB).
+
+Comments are prefixed with REM (for "remark"), as these are supported both by cmd.exe and diskpart.exe.
+
+From cmd.exe running as an administrator:
+
+diskpart
+list disk
+REM Choose the appropriate disk number from the list. If you're unsure, you can open diskmgmt.msc; the numbers will be the same.
+sel disk 0
+list part
+
+REM Perform the following only if you need to shrink a partition to make space for the EFI partition.
+REM Choose the appropriate partition from the list. I used my C: partition.
+sel part 2
+shrink desired=260
+REM End of shrinking operation.
+
+REM Create a new EFI partition:
+create part efi size=260
+format quick fs=fat32
+list vol
+REM Find your newly created volume in the list. If it's not already selected (marked with an asterisk), select it now with "sel vol #".
+REM You'll need to give the volume a drive letter for later:
+assign
+list vol
+REM Note the drive letter that the volume has been given. Mine was F:, so I'll use that in the example.
+REM Done creating new EFI partition.
+
+REM Optionally create a new System Reserved partition:
+create part msr size=1000
+REM Done creating new System Reserved partition.
+
+REM We're done with diskpart.exe:
+exit
+REM You should no longer see the DISKPART> prompt.
+
+REM Note that you may need to change these drive letters, particularly F:. F: should match the volume you created previously.
+bcdboot C:\Windows /s F: /f UEFI
+
+REM We no longer need a drive letter for the EFI partition, so we should remove it:
+diskpart
+list disk
+REM Change disk number appropriately.
+sel disk 0
+list vol
+REM Change volume number appropriately.
+sel vol 2
+REM Remove drive letter assignment:
+remove
+REM Exit diskpart.exe:
+exit
+
+REM Exit cmd.exe:
+exit
+
+It's time to reboot to make sure that everything works. You may need to update your BIOS boot order settings to match the changes. In my case, the BIOS settings were already correct, so I was stuck in a reboot loop; each time I wanted to boot my computer, I had to manually select the old drive with the misplaced EFI partition.
+
+If everything worked as expected, you'll be able to delete the old EFI partition. If it didn't work, or your BIOS is still configured to boot from the old partition, Windows won't let you delete it, even if you use the override flag in diskpart.exe. Since you probably want to get rid of that old partition anyway, deleting it is a great way to make sure you're booting from the new partition.
+
+diskpart
+list disk
+REM Change disk number appropriately.
+sel disk 2
+list part
+
+REM You can repeat this next group of steps to delete as many "special" partitions as you like. I had 4 reserved partitions from an old OEM installation. Just make sure you don't delete your data! The "override" flag is only necessary for partitions that can't normally be deleted.
+REM Change partition number appropriately.
+sel part 1
+del part override
+
+REM When you're done, exit diskpart.exe:
+exit
+
+REM Exit cmd.exe:
+exit

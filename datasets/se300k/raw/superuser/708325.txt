@@ -1,0 +1,70 @@
+The site adding the annoying "Read more" stuff is ShareThis.
+
+To prevent this bad behavior, you have three different alternatives:
+
+Disable the clipboard events
+These websites are using the Clipboard APIs, which allows web developers to intercept the copy/cut/paste actions and execute some code when they are performed. This is how ShareThis (and other websites like that) works. It simply waits for the copy event and right before the effective copy is performed it adds an additional "layer" of text which contains the annoying "- See ...".
+
+Now the question is: is there any kind of method to disable the clipboard events? Unfortunately, I have not been able to find a method to do this in Chrome/Chromium, but in Firefox it's possible in two different ways.
+
+Go in about:config and search for dom.event.clipboardevents.enabled. Double click on the key (set it to false) and voila! You have disabled the clipboard events and no one will touch your clipboard again.
+
+For older versions of Firefox (really, really older), there is this extension which does the exact same thing of the about:config option.
+
+Disabling clipboard events should not damage the experience of any website since they are rarely used and there isn't really a purpose to use them (other than spamming).
+
+Let's head over to the second solution.
+
+Block ShareThis
+If you don't need ShareThis, you can simply block the w.sharethis.com domain. The Javascript responsible for loading ShareThis (and registering the ClipboardEvent) is loaded from that website.
+
+You may block it in different ways, ranging from a simple Adblock filter to editing your hosts file (this is not covered nor linked here since I can't put more links due to my reputation).
+
+An example of doing that via the hosts file:
+
+127.0.0.1 w.sharethis.com
+
+The third solution is the hardest one and it should be used only as a last resort.
+
+Disable the selection feature on the problematic websites
+To edit the content which is copied to the clipboard, these websites use the Selection API which allows them to edit selections on-the-fly. So, a solution is to completely disable any kind of Selection (on the code-side, obviously. You will still be able to perform selections).
+
+This can be done with a simple Tampermonkey or Greasemonkey script. I tested it only on Firefox since I can't install Chrome right now. I'm sorry for that.
+
+This is the source code:
+
+// ==UserScript==
+// @name Goodbye selections
+// @namespace tag: utils
+// @include $put_here_a_website_you'd_like_to_disable_selections$
+// @include $more_websites$
+// @version 1
+// @grant none
+// ==/UserScript==
+(function() {
+var disableSelections = function() {
+document.getSelection = window.getSelection = function() {
+return { isCollapsed: true };
+};
+};
+var script = document.createElement ("script");
+script.appendChild (document.createTextNode ("(" + disableSelections + ")();"));
+(document.body || document.head || document.documentElement).appendChild (script);
+})();
+
+To let this work, you should create a new Greasemonkey or Tampermonkey script and adjust the @include directives. You can put one website per line, and it has to be done like @include http://bad.website.address/.
+
+I tested it with both the websites you have linked and it works with no problems. However, keep in mind that this may cause problems since Selections are used by perfectly legit websites (for example, Stack Exchange textboxes use them to insert a symbol, when you click on the button, to the position of your caret), so you should enable that userscript only on problematic websites.
+
+(Note that you may need to remove the lines starting with // if you are creating the userscript from the Greasemonkey or Tampermonkey menus, they will automatically add it.)
+
+The explanation of the userscript is pretty simple. First, it defines a function named disableSelections which replaces the default document.getSelection and window.getSelection functions with one that simply returns an object containing { isCollapsed: true }. Why? Because ShareThis (I checked in their JavaScript code) calls that function and checks if the isCollapsed property is set to true (if it is, it stops the "clipboard poisoning"). Other websites like that maybe won't perform that check, but they will end up simply with an error when they try to call a legit function of the Selection object.
+
+Then the function is injected in the body/header/document and it will be automatically executed. A question you may ask is: if JavaScript allows to override (almost) every function, why didn't you override the addEventListener function to simply do nothing when the event is copy/cut/paste? The answer is pretty simple. An userscript is executed at a non-easily-predictable time, this means that the ShareThis JavaScript code can be loaded before the userscript, and it won't do anything. Instead, by just overriding the window.getSelection function there won't be any problem since that function is called only when a copy is performed, and we are 100% sure that when you copy a text, the userscript has already been loaded.
+
+Conclusion
+The best and cleanest solution is obviously the first one, since it disables a practically useless API.
+
+The second one is valid too, but you will lose any of the ShareThis functionality.
+
+The third one is the most "hacky" one, but as a last resort it could work.

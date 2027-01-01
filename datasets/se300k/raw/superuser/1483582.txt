@@ -1,0 +1,84 @@
+LXD 5.13, released 15 April 2023, added support for growing existing loop file storage pools.
+
+This is the template of the simple command to grow a storage pool <pool_name> to <new_size>:
+
+lxc storage set <pool_name> size=<new_size>
+
+For the resize in the question, this is what you would run:
+
+lxc storage set default size=200G
+
+Old Answer
+When this answer was first written on 17 September 2019, we had LXD 3.17, which didn't have a built-in way to resize Btrfs file-backed storage pools, so I came up with this workaround that should work on LXD versions below 5.13:
+
+Online Grow
+One-Liner
+Replace default with the name of the storage volume and 100G with the new desired size:
+
+grow_lxd_btrfs_file() { STORAGE_POOL="$1" ; NEW_SIZE="$2" ; STORAGE_POOL_SOURCE="$(lxc storage get "$STORAGE_POOL" source)" ; sudo truncate -s "$NEW_SIZE" "$STORAGE_POOL_SOURCE" ; STORAGE_POOL_LOOP_DEVICE="$(losetup -j "$STORAGE_POOL_SOURCE" | awk -F': ' '{print $1}' | head -1)" ; sudo losetup -c "$STORAGE_POOL_LOOP_DEVICE" ; LXD_PID=$(pgrep lxd | head -1) ; NS_MOUNT_POINT=$(sudo nsenter -t "$LXD_PID" -m -- findmnt -no target "$STORAGE_POOL_LOOP_DEVICE") ; sudo btrfs filesystem resize max "/proc/$LXD_PID/root/$NS_MOUNT_POINT" ; lxd sql global "UPDATE storage_pools_config SET value = '$NEW_SIZE' WHERE key = 'size' AND storage_pool_id IN (SELECT id FROM storage_pools WHERE name = '$STORAGE_POOL')" ; } \
+grow_lxd_btrfs_file default 100G
+
+Explanation
+
+Set the variable $STORAGE_POOL to the name of your storage pool. In your case, it is default:
+
+STORAGE_POOL=default
+
+Set the variable $NEW_SIZE to the size you now want the storage pool to be:
+
+NEW_SIZE=100G
+
+The value is an integer and optional unit (example: 10K is 10*1024). Units are K,M,G,T,P,E,Z,Y (powers of 1024) or KB,MB,... (powers of 1000).
+
+Important: The new size must be bigger than the current Btrfs file system size. You will lose all data in your storage pool if the size is smaller.
+
+On the host, find the path to the Btrfs storage pool file:
+
+STORAGE_POOL_SOURCE="$(lxc storage get "$STORAGE_POOL" source)"
+
+# Verify
+echo "$STORAGE_POOL_SOURCE"
+
+Grow the Btrfs storage pool file:
+
+sudo truncate -s "$NEW_SIZE" "$STORAGE_POOL_SOURCE"
+
+Make the loopback device(s) aware of the new size:
+
+STORAGE_POOL_LOOP_DEVICE="$(losetup -j "$STORAGE_POOL_SOURCE" |
+awk -F': ' '{print $1}' |
+head -1)"
+
+sudo losetup -c "$STORAGE_POOL_LOOP_DEVICE"
+
+Get an LXD process ID so that we can enter its mount namespace later:
+
+LXD_PID=$(pgrep lxd | head -1)
+
+# Verify
+echo "$LXD_PID"
+
+Get the online Btrfs mount point:
+
+NS_MOUNT_POINT=$(sudo nsenter -t "$LXD_PID" -m -- \
+findmnt -no target "$STORAGE_POOL_LOOP_DEVICE")
+
+# Verify
+echo "$NS_MOUNT_POINT"
+
+Finally, resize the Btrfs file system to the maximum possible size:
+
+sudo btrfs filesystem resize max "/proc/$LXD_PID/root/$NS_MOUNT_POINT"
+
+For consistency, update the LXD database with the new size of the storage pool:
+
+lxd sql global "UPDATE storage_pools_config SET value = '$NEW_SIZE'
+WHERE
+key = 'size' AND
+storage_pool_id IN
+(SELECT id FROM storage_pools WHERE name = '$STORAGE_POOL')"
+
+# Verify
+lxd sql global "SELECT * FROM storage_pools_config
+WHERE storage_pool_id IN
+(SELECT id FROM storage_pools WHERE name = '$STORAGE_POOL')"

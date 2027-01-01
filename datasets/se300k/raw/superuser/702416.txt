@@ -1,0 +1,55 @@
+I do lots of ssh-ing around between my LAN computers and my two webhosting accounts, so I've sorted out all kinds of odds and ends with SSH, including authentication problems using ssh -v to see where and what went wrong.
+
+Having just resolved this issue and not being happy with the answers, I wanted to really know "why" myself...
+
+The trigger for my case is: installed new server OS at work and upon installing openssh-server package, a new set of host keys were generated on work's server. Previously, all of my server OSs were Ubuntu and this time it changed to Debian (and I suspect there is a nuanced difference in permissions).
+
+When all OSs were Ubuntu and I reinstall a server's OS, upon the first SSH in to it, I get this kind of warning, which I prefer over the silent warning above!
+
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
+Someone could be eavesdropping on you right now (man-in-the-middle attack)!
+It is also possible that the RSA host key has just been changed.
+The fingerprint for the RSA key sent by the remote host is
+06:ea:f1:f8:db:75:5c:0c:af:15:d7:99:2d:ef:08:2a.
+Please contact your system administrator.
+Add correct host key in /home/user/.ssh/known_hosts to get rid of this message.
+Offending key in /home/user/.ssh/known_hosts:4
+RSA host key for domain.com has changed and you have requested strict checking.
+Host key verification failed.
+
+Then I open up ~/.ssh/known_hosts on the computer initiating the ssh, delete that line, reconnect and this happens:
+
+chris@home ~ $ ssh work
+The authenticity of host '[work]:11122 ([99.85.243.208]:11122)' can't be established.
+ECDSA key fingerprint is 56:6d:13:be:fe:a0:29:ca:53:da:23:d6:1d:36:dd:c5.
+Are you sure you want to continue connecting (yes/no)? yes
+Warning: Permanently added '[work]:11122 ([99.85.243.208]:11122)' (ECDSA) to the list of known hosts.
+Linux rock 3.2.0-4-amd64 #1 SMP Debian 3.2.51-1 x86_64
+
+That bit about :11122 is the port number I route SSH from on the firewall
+
+I checked backups from a former Ubuntu server and diff'd against my new Debian install:
+
+Ubuntu: Debian:
+# Package generated configuration file # Package generated configuration file
+# See the sshd(8) manpage for details # See the sshd_config(5) manpage for details
+
+# What ports, IPs and protocols we listen for # What ports, IPs and protocols we listen for
+Port 22 Port 22
+# Use these options to restrict which interface # Use these options to restrict which interfaces
+#ListenAddress :: #ListenAddress ::
+#ListenAddress 0.0.0.0 #ListenAddress 0.0.0.0
+Protocol 2 Protocol 2
+# HostKeys for protocol version 2 # HostKeys for protocol version 2
+HostKey /etc/ssh/ssh_host_rsa_key HostKey /etc/ssh/ssh_host_rsa_key
+HostKey /etc/ssh/ssh_host_dsa_key HostKey /etc/ssh/ssh_host_dsa_key
+------------------------------------------------ HostKey /etc/ssh/ssh_host_ecdsa_key
+#Privilege Separation is turned on for security #Privilege Separation is turned on for security
+UsePrivilegeSeparation yes UsePrivilegeSeparation yes
+
+So yes, likely, the host started using ecdsa keys recently, which based upon Ubuntu's changes lately, I would blame on an update. Ubuntu's shift away from the rock-solid linux OS I counted on is why I installed Debian this time around.
+
+I read a security.SE q/a on ecdsa and have already removed that line from sshd_config my new Debian server. (and ran service ssh restart)

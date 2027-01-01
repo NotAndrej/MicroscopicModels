@@ -1,0 +1,56 @@
+Officially, it only means that as a source address (i.e. when binding a socket to a local interface). As the destination address it doesn't have this meaning – it's technically an illegal address.
+
+However it seems that originally BSD treated it as a loopback connection and Linux carries it on:
+
+UNIX System Manager's Manual – Changes to the Kernel in 4.3BSD – section 7.1 (SMM:13-21) (/usr/doc/smm/13.kchanges within the 4.3BSD source tree):
+
+in_pcb.c
+
+The destination address of a connect may be given as INADDR_ANY (0) as a shorthand notation for “this host.” This simplifies the process of connecting to local servers such as the name-domain server that translates host names to addresses.
+
+Within Linux, an all-zeros IPv4 destination is handled in net/ipv4/route.c at route lookup time:
+
+struct rtable *ip_route_output_key_hash_rcu(...) {
+...
+if (!fl4->daddr) {
+fl4->daddr = fl4->saddr;
+if (!fl4->daddr)
+fl4->daddr = fl4->saddr = htonl(INADDR_LOOPBACK);
+dev_out = net->loopback_dev;
+fl4->flowi4_oif = LOOPBACK_IFINDEX;
+res->type = RTN_LOCAL;
+flags |= RTCF_LOCAL;
+goto make_route;
+}
+...
+}
+
+Which translates to "If destination is empty, fill it in with 127.0.0.1 and route via the lo interface". The OS pretends that you tried to connect to localhost.
+
+The same in IPv6 is handled at protocol level (individually by TCP and UDP). For example, net/ipv6/tcp_ipv6.c contains:
+
+static int tcp_v6_connect(...) {
+...
+/*
+* connect() to INADDR_ANY means loopback (BSD'ism).
+*/
+if (ipv6_addr_any(&usin->sin6_addr)) {
+if (ipv6_addr_v4mapped(&sk->sk_v6_rcv_saddr))
+ipv6_addr_set_v4mapped(htonl(INADDR_LOOPBACK),
+&usin->sin6_addr);
+else
+usin->sin6_addr = in6addr_loopback;
+}
+...
+}
+
+Meanwhile in net/ipv6/udp.c:
+
+int udpv6_sendmsg(...) {
+...
+if (!ipv6_addr_any(daddr))
+fl6.daddr = *daddr;
+else
+fl6.daddr.s6_addr[15] = 0x1; /* :: means loopback (BSD'ism) */
+...
+}

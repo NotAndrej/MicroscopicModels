@@ -1,0 +1,73 @@
+I have a working configuration tunneling ssh over tls on port 443, using the nginx stream module.
+I also do XMPP over TLS and normal HTTP on the same port.
+I do the mutliplexing via ALPN.
+
+(You need nginx > 1.13.10 to use the ssl_preread module with alpn
+http://nginx.org/en/docs/stream/ngx_stream_ssl_preread_module.html#ssl_preread)
+
+My configuration uses the docker version of nginx, but it should also work without docker.
+
+stream {
+# check ALPN for xmpp client or server and redirect to local ssl termination endpoints
+map $ssl_preread_alpn_protocols $ssl_multiplexer {
+"xmpp-client" 127.0.0.1:5422;
+"xmpp-server" 127.0.0.1:5469;
+"identifyssh" 127.0.0.1:8822;
+default 127.0.0.1:8443;
+}
+
+server {
+listen 443;
+ssl_preread on;
+proxy_pass $ssl_multiplexer;
+proxy_protocol on;
+set_real_ip_from 172.18.0.0/32;
+}
+
+# ssl termination for c2s connections
+server {
+listen 5422 ssl proxy_protocol;
+# ... <- tls keys and options here
+proxy_ssl off;
+proxy_pass ejabberd:5222;
+}
+
+# ssl termination for s2s connections
+server {
+listen 5469 ssl proxy_protocol;
+# ... <- tls keys and options here
+proxy_ssl off;
+proxy_pass ejabberd:5269;
+}
+
+# ssl termination for ssh connections
+server {
+listen 8822 ssl proxy_protocol;
+# ... <- tls keys and options here
+proxy_ssl off;
+proxy_pass yourserver:22;
+}
+}
+
+If you want to use the XMPP stuff you have to add some SRV records to point to your servers 443 port, see https://xmpp.org/extensions/xep-0368.html
+
+If you want to connect to your ssh server you have to wrap your ssh session in a ssl session that sends the ALPN string you defined in your stream config. I used "identifyssh" in the example above. You can use anything, but try to not collide with the official defined names:
+https://www.iana.org/assignments/tls-extensiontype-values/tls-extensiontype-values.xhtml#alpn-protocol-ids
+
+To start the ssh session from your client to your prepared server use:
+
+ssh you@yourserver -o "ProxyCommand openssl s_client -alpn identifyssh -ign_eof -connect yourserver:443"
+
+And you should be connected.
+
+I should also note, that I use the proxy_protocol to keep the clients headers and IP-address while passing to my backends.
+
+Your normal http server configured in the http {} section should take care of this:
+
+server {
+listen 8443 ssl proxy_protocol;
+# ...
+}
+
+The best thing is, that you don't need tools like sslh, stunnel, proxytunnel or others to make this work. You only need a newer nginx and openssl.
+Hope this helps somebody. It would helped me digging into that stuff.

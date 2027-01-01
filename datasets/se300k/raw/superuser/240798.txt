@@ -1,0 +1,108 @@
+Troubleshooting
+
+Download ProcDump from Microsoft Sysinternals.
+
+Let it take a dump once the WmiPrvSE.EXE hits 25% for 1 second:
+
+procdump.exe -c 25 -s 1 -x WmiPrvSE.EXE %HOMEPATH%\WmiPrvSE.dmp
+
+This will create a dump in your User folder.
+
+Feel free to repeat this 1 - 2 more times so you have more dumps and can be certain that the cause is dumped and not another more normal event.
+
+Analyze your dump(s) online and optionally share it on SpeedyShare.
+
+Alternative: WinDBG could be used with the command !analyze -v, be sure to set symbols.
+
+The stack trace that shows should include the procedure that causes this.
+
+Perhaps google a few of the top procedures of the stack to get a better idea what they do.
+
+If they don't help you might need more advanced analysis. See my next section:
+
+Download the setup from Windows Performance Analysis Tools for your Windows version.
+
+Install the software on your system.
+
+Open a command prompt as administrator, and copy paste the next command:
+
+xperf -start perf!GeneralProfiles.InBuffer -stackwalk profile && timeout -1 && xperf -stop perf!GeneralProfiles.InBuffer %HOMEPATH%\myTrace.etl
+
+Press ENTER once to start the command, now you will have to wait until the spike has occured.
+
+Right after your spike you go to the console and press ENTER.
+
+After waiting some time a log file myTrace.etl will be produced in your user folder.
+
+Run the following command to show the file and to analyze it (WinDBG/Symbols required):
+
+xperf %HOMEPATH%\myTrace.etl
+
+If you want me to look into it:
+
+Compress myTrace.etl from your User Folder to a zip file.
+
+Share the compressed zip file on SpeedyShare.
+
+Share the link here, I will do an attempt to find and show you the cause of your problem.
+
+As WmiPrvSE.EXE is a host for running WMI queries against the CAPI store, you might not be able to find the cause even with XPerf due to IPC, another solution that I've just found would be to enable WMI logging and checking the logs as described here, the ClientProcessId would be the PID of the Process that made the WMI query. This PID can be tracked back to the process by adding a PID column to Task Manager or Process Explorer, or with tasklist /FI "PID eq X" where X is the PID you found...
+
+Analysis of Dump 1: Lines 94-115 indicate a Remote Procedure Call.
+
+Analysis of Dump 2: Lines 84-105 indicate a Remote Procedure Call.
+
+In the Kernel, a new thread is started to handle a Remote Procedure Call stub, which in essence is a query request which the WMI Provider will execute and respond to. This results in a high CPU activity because of reading the Registry and/or Performance information.
+
+As a dump is a capture of a single moment you won't be able to see which process performed the RPC.
+
+So, you need a program that traces like XPerf to see the previous thread which would be doing the RPC.
+
+Or, if you enable RPC State Information, you can use rpcdbg to see who initiated the call.
+
+Example:
+
+0:000> bp rpcrt4!RpcServerUseProtseqEpA
+0:000> g
+Breakpoint 0 hit
+eax=00452000 ebx=7ffd5000 ecx=00452008 edx=00000014 esi=00d5f55c edi=7c911970
+eip=77e97a0b esp=0012ff3c ebp=0012ff6c iopl=0 nv up ei pl nz na pe nc
+cs=001b ss=0023 ds=0023 es=0023 fs=003b gs=0000 efl=00000206
+RPCRT4!RpcServerUseProtseqEpA:
+77e97a0b 8bff mov edi,edi
+0:000> kb
+ChildEBP RetAddr Args to Child
+0012ff38 00401046 00452000 00000014 00452008 RPCRT4!RpcServerUseProtseqEpA
+0012ff6c 00401e37 00000001 003330a0 00333120 hellos!main+0x46 [e:\projects\hello\hellos.c @ 21]
+
+The above example sets a breakpoint on the RPC, so you get to see who runs it in the second line of stack. But well, it's unlikely that setting a breakpoint on the first call (please note that this is live debugging) will help you to see who calls the WMI Provider every time...
+
+There is a lot more information in that article about RPC State Information that might help, but it's not for the faint-hearted like us to go through all that when we could just use XPerf instead. :-)
+
+As we now know about the inner working of how the RPC works, we could as well use API Monitor:
+
+Download, install and start API Monitor. (twice if you have 64 bit: once x86, once x64)
+
+Go to File --> Run As Administrator
+
+Set the API Capture Filter to the Rpcrt4.dll module.
+
+Similar to the breakpoint, we want to know who calls the RpcServerUseProtSeq functions:
+
+Hook each Running Process except for those with a low PID (to prevent crashes).
+
+Ideal, you don't want to hook dwm.exe/winlogon.exe or lower.
+
+You could also try single processes and unhook them later from the Hooked Processes window...
+
+Although... I've tried it and could hook about any process.
+
+If everything goes well, the Hooked Process that makes the RPC call will contain threads.
+
+And upon clicking on these threads, you should see a bunch of calls.
+
+If you do, you've found the process causing the problem!
+
+Solution
+
+Keeping your computer up-to-date is important, installing HPWA 4.0.10.0 solves this! ;-)

@@ -1,0 +1,47 @@
+What is the correct way to fix keyframes in FFmpeg for DASH?
+
+When conditioning a stream for DASH playback, random access points must be at the exact same source stream time in all streams. The usual way to do this is to force a fixed frame rate and fixed GOP length (i.e. a keyframe every N frames).
+
+In FFmpeg, fixed frame rate is easy (-r NUMBER).
+
+But for fixed keyframe locations (GOP length), there are three methods...which one is "correct"? The FFmpeg documentation is frustratingly vague on this.
+
+Method 1: messing with libx264's arguments
+
+-c:v libx264 -x264opts keyint=GOPSIZE:min-keyint=GOPSIZE:scenecut=-1
+
+There seems to be some debate if scenecut should be turned off or not, as it is unclear if the keyframe "counter" is restarted when a scene cut happens.
+
+Method 2: setting a fixed GOP size:
+
+-g GOP_LEN_IN_FRAMES
+
+This is unfortunately only documented in passing in the FFMPEG documentation, and thus the effect of this argument is very unclear.
+
+Method 3: insert a keyframe every N seconds (Maybe?):
+
+-force_key_frames expr:gte(t,n_forced*GOP_LEN_IN_SECONDS)
+
+This is explicitly documented. But it is still not immediately clear if the "time counter" restarts after every key frame. For instance, in an expected 5-second GOP, if there is a scenecut keyframe injected 3 seconds in by libx264, would the next keyframe be 5 seconds later or 2 seconds later?
+
+In fact, the FFmpeg documentation differentiates between this and the -g option, but it doesn't really say how these two options above are the least bit different (obviously, -g is going to require a fixed frame rate).
+
+Which is right?
+
+It would seem that the -force_key_frames would be superior, as it would not require a fixed frame rate. However, this requires that
+
+it conforms to GOP specifications in H.264 (if any)
+
+it GUARANTEES that there would be a keyframe in fixed cadence, irrespective of libx264 scenecut keyframes.
+
+It would also seem that -g could not work without forcing a fixed frame rate (-r), as there is no guarantee that multiple runs of ffmpeg with different codec arguments would provide the same instantaneous frame rate in each resolution. Fixed frame rates may reduce compression performance (IMPORTANT in a DASH scenario!).
+
+Finally, the keyint method just seems like a hack. I hope against hope that this isn't the correct answer.
+
+References:
+
+An example using the -force_key_frames method
+
+An example using the keyint method
+
+FFmpeg advanced video options section

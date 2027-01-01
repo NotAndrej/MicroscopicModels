@@ -1,0 +1,43 @@
+The script you found works by counting the number of sshd processes that belong to the user who tries to log in via SSH. If the number is greater than or equal to the limit (1 in your case) then the script will return failure and thus prevent establishing a session.
+
+The problem is the main SSH daemon itself is an sshd process that belongs to root. (In this answer you can see sshd being a daemon along with sshd that belongs to a regular user.) When the daemon is running, the count of sshd processes for root is always at least 1. The sole existence of a running SSH daemon causes your code to lock root out.
+
+Possible solutions:
+
+Get used to logging in as a regular user. After logging in, use sudo or su to become root when needed. This is a common practice. Logging in via SSH as root can be even disabled or restricted with PermitRootLogin in /etc/ssh/sshd_config. You may want to do this for security reasons.
+
+As a regular user you should be able to log in. Your script will treat you as any other regular user, i.e. the restriction to one session will apply; but (unlike root) you will be able to log in.
+
+Modify the script, so if the user is root then the script will return success regardless of the count of sshd processes. A straightforward fix is to expand the if like this:
+
+if [ "$PAM_USER" != root ] && [ "$c" -ge "$limit" ]; then
+
+which means "if the user is not root and the limit is reached then … [return failure later]"; but it will be more elegant to check for the user early and not to call pgrep in vain. The code below uses this more elegant approach.
+
+If I were you, I would merge the two solutions. I would log in as my regular user and I would make this user as unrestricted as root.
+
+The following script returns success if the user is root or vahid. The limiting logic kicks in only for other users.
+
+#! /bin/sh
+case "$PAM_USER" in
+root|vahid )
+exit 0 ;;
+* )
+limit="$1"
+c="$(pgrep -xcu "$PAM_USER" sshd)"
+if [ "$c" -ge "$limit" ]; then
+echo "Max $limit ssh connections allowed, but you have $c."
+exit 1
+fi
+;;
+esac
+
+I deliberately used sh, it may be lighter (start faster, use less resources) than bash.
+
+Additionally I think this entry in /etc/pam.d/sshd:
+
+session required pam_exec.so stdout /root/checkConnections 1
+
+may be bypassed by ssh -N. Since you set /bin/false for other users, I guess ssh -N is what you want them to use. To make the script do its job even in case of ssh -N, specify account instead of session:
+
+account required pam_exec.so stdout /root/checkConnections 1

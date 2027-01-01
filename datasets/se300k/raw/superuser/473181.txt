@@ -1,0 +1,72 @@
+Faster HTTP Push with only git - webDAV is not required
+
+The new "smart-http" support since git 1.6.6. The new method allows the entire pack to be transmitted at once, and not as individual files.
+
+YOu can also use gitweb to provide browable URLs at the same location.
+
+Note: Because access is controlled by apache you can add any Auth requirements (htaccess or ldap, etc) to the setup for each repository.
+
+This answer assumes you own the remote server and want to add/fix http support.
+
+FIRST:
+Check the apache logs, its likely a permission denied/unable to locate error when apache tries to execute the git-http-backed cgi scripts.
+
+Adding HTTP Support to git
+
+Just make a new git_support.conf file, and include it in apache (add include statement in httpd.conf)
+
+#
+# Basic setup for git-http-backend
+#
+
+SetEnv GIT_PROJECT_ROOT /opt/git_repos
+SetEnv GIT_HTTP_EXPORT_ALL
+SetEnv REMOTE_USER=$REDIRECT_REMOTE_USER #IMportant !!! This could be your problem if missing
+
+<Directory /opt/git> # both http_backend and gitweb should be somewhere under here
+AllowOverride None
+Options +ExecCGI -Includes #Important! Lets apache execute the script!
+Order allow,deny
+Allow from all
+</Directory>
+
+# This pattern matches git operations and passes them to http-backend
+ScriptAliasMatch \
+"(?x)^/git/(.*/(HEAD | \
+info/refs | \
+objects/(info/[^/]+ | \
+[0-9a-f]{2}/[0-9a-f]{38} | \
+pack/pack-[0-9a-f]{40}\.(pack|idx)) | \
+git-(upload|receive)-pack))$" \
+/opt/git/libexec/git-core/git-http-backend/$1
+
+# Anything not matched above goes to displayable gitweb interface
+ScriptAlias /git /opt/git/cgi-bin/gitweb.cgi/
+
+The result is the ability to push/pull:
+
+me@machine /tmp/eddies $ git pull
+Already up-to-date.
+
+me@machine /tmp/eddies $ touch changedFile
+
+me@machine /tmp/eddies $ git add .
+
+me@machine /tmp/eddies $ git commit -am"commiting change"
+[master ca7f6ed] commiting change
+0 files changed, 0 insertions(+), 0 deletions(-)
+create mode 100644 changedFile
+
+me@machine /tmp/eddies $ git push origin master
+Counting objects: 3, done.
+Delta compression using up to 8 threads.
+Compressing objects: 100% (2/2), done.
+Writing objects: 100% (2/2), 239 bytes, done.
+Total 2 (delta 1), reused 0 (delta 0)
+To http://mysecretdomain.com/git/eddies
+0f626a9..ca7f6ed master -> master
+
+And you can browse those changes online..
+
+Source:
+http://repo.or.cz/w/alt-git.git?a=blob_plain;f=gitweb/README

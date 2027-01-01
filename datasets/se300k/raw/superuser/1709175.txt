@@ -1,0 +1,64 @@
+Figured it out! Though I'm not sure if this is a generic solution.
+
+It turns out that because I started my containers with docker-compose the default docker0 interface with IP 172.17.0.1 wasn't how my containers were talking with the host. In my case, docker-compose made a new network called ops_default:
+
+❯❯❯ docker network ls
+NETWORK ID NAME DRIVER SCOPE
+2774ed101a84 bridge bridge local
+a6176c796a29 host host local
+dfcd1606b19d none null local
+7415a4410daf ops_default bridge local
+
+Inspecting the ops_default yielded the following
+
+❯❯❯ docker network inspect ops_default
+[
+{
+"Name": "ops_default",
+"Id": "7415a4410daf3df718ce957787abd1b9842e4e914fd1b2ff549c80e56d032265",
+"Created": "2022-03-10T16:14:13.789181757Z",
+"Scope": "local",
+"Driver": "bridge",
+"EnableIPv6": false,
+"IPAM": {
+"Driver": "default",
+"Options": null,
+"Config": [
+{
+"Subnet": "172.22.0.0/16",
+"Gateway": "172.22.0.1"
+}
+]
+},
+"Internal": false,
+"Attachable": true,
+"Ingress": false,
+"ConfigFrom": {
+"Network": ""
+},
+"ConfigOnly": false,
+"Containers": {
+}
+}
+]
+
+It seems that this network runs on subnet 172.22.0.0/16. Running ufw allow from 172.22.0.0/16 fixed my issue!
+
+root@localhost:~/code/metis/ops# ufw status
+Status: active
+
+To Action From
+-- ------ ----
+22/tcp ALLOW Anywhere
+Anywhere ALLOW 172.22.0.0/16
+22/tcp (v6) ALLOW Anywhere (v6)
+
+root@localhost:~/code/metis/ops# docker exec -it ops_l2geth-mainnet_1 /bin/sh
+/ # geth attach http://host.docker.internal:8545
+Welcome to the Geth JavaScript console!
+
+instance: Geth/v1.10.17-unstable-19c2c60b-20220308/linux-amd64/go1.17.8
+at block: 14360238 (Thu, 10 Mar 2022 16:44:29 UTC)
+modules: eth:1.0 net:1.0 rpc:1.0 web3:1.0
+
+>

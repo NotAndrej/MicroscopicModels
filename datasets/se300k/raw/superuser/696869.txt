@@ -1,0 +1,52 @@
+It is due to a choice in implementation.
+
+Running the same script on Solaris with ksh93 produces a different behavior:
+
+$ while /usr/bin/true ; do echo "ok" | cat ; done | exit 1
+cat: write error [Broken pipe]
+
+What triggers the issue is the inner pipeline, without it, the loop exits whatever the shell/OS:
+
+$ while /usr/bin/true ; do echo "ok" ; done | exit 1
+$
+
+cat is getting a SIGPIPE signal under bash but the shell is iterating the loop anyway.
+
+Process 5659 suspended
+[pid 28801] execve("/bin/cat", ["cat"], [/* 63 vars */]) = 0
+[pid 28801] --- SIGPIPE (Broken pipe) @ 0 (0) ---
+Process 5659 resumed
+Process 28801 detached
+Process 28800 detached
+--- SIGCHLD (Child exited) @ 0 (0) ---
+Process 28802 attached
+Process 28803 attached
+[pid 28803] execve("/bin/cat", ["cat"], [/* 63 vars */]) = 0
+Process 5659 suspended
+[pid 28803] --- SIGPIPE (Broken pipe) @ 0 (0) ---
+Process 5659 resumed
+Process 28803 detached
+Process 28802 detached
+--- SIGCHLD (Child exited) @ 0 (0) ---
+Process 28804 attached
+Process 28805 attached (waiting for parent)
+Process 28805 resumed (parent 5659 ready)
+Process 5659 suspended
+[pid 28805] execve("/bin/cat", ["cat"], [/* 63 vars */]) = 0
+[pid 28805] --- SIGPIPE (Broken pipe) @ 0 (0) ---
+Process 5659 resumed
+Process 28805 detached
+Process 28804 detached
+--- SIGCHLD (Child exited) @ 0 (0) ---
+
+Bash documentation states:
+
+The shell waits for all commands in the pipeline to terminate before returning a value.
+
+Ksh documentation states:
+
+Each command, except possibly the last, is run as a separate process; the shell waits for the last command to terminate.
+
+POSIX states:
+
+If the pipeline is not in the background (see Asynchronous Lists), the shell shall wait for the last command specified in the pipeline to complete, and may also wait for all commands to complete.

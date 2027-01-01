@@ -1,0 +1,59 @@
+For Linux:
+
+If you don't mind a little Python scripting you could write a daemon that listens to HAL for events and then launches a script once a device of your choice has been plugged in. An example script would look like this:
+
+#!/usr/bin/env python
+# -*- encoding: utf-8 -*-
+import dbus
+import dbus.service
+if getattr(dbus, 'version', (0,0,0)) >= (0,41,0):
+import dbus.glib
+import gobject
+import sys
+import os
+
+class DeviceManager:
+def __init__(self):
+self.bus = dbus.SystemBus()
+self.bus.add_signal_receiver(self.device_added,
+'DeviceAdded',
+'org.freedesktop.Hal.Manager',
+'org.freedesktop.Hal',
+'/org/freedesktop/Hal/Manager')
+
+self.bus.add_signal_receiver(self.device_removed,
+'DeviceRemoved',
+'org.freedesktop.Hal.Manager',
+'org.freedesktop.Hal',
+'/org/freedesktop/Hal/Manager')
+
+def udi_to_device(self, udi):
+return self.bus.get_object("org.freedesktop.Hal", udi)
+
+def device_added(self, udi):
+print 'Added', udi
+properties = self.udi_to_device(udi).GetAllProperties()
+if properties.get('info.category') == u'volume':
+label, dev = properties.get('volume.label'), properties.get('block.device')
+print 'Mounting %s on /media/%s' %(dev, label)
+os.system('pmount %s /media/%s' %(dev, label))
+
+def device_removed(self, udi):
+print 'Removed', udi
+
+if __name__ == '__main__':
+m = DeviceManager()
+
+mainloop = gobject.MainLoop()
+try:
+mainloop.run()
+except KeyboardInterrupt:
+mainloop.quit()
+print 'Exiting...'
+sys.exit(0)
+
+You just have to modify the device_added() function to limit it to the specific device and replace the os.system() call with your custom script.
+
+For limiting it to the drive the volume.uuid property could be used and a full list of available properties can be displayed with the hal-device program.
+
+To start the daemon on boot, just start it from /etc/rc.local.

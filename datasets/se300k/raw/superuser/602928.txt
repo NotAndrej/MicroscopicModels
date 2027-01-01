@@ -1,0 +1,95 @@
+The following approach makes use of a workaround described here to enable a worksheet function defined in VBA to set the value of another cell.
+
+The custom function stores in global variables the address of the target cell and the value to which that cell is to be set. Then, a macro that is triggered when the worksheet recalculates reads the global variables and sets the target cell to the specified value.
+
+Use of the custom function is straightforward:
+
+=SetCellValue(target_cell, value)
+
+where target_cell is a string reference to a cell in the worksheet (e.g., "A1") or an expression that evaluates to such a reference. This includes an expression such as =B14 where the value of B14 is "A1". The function can be used in any valid expression.
+
+SetCellValue returns 1 if the value is successfully written to the target cell, and 0 otherwise. Any previous contents of the target cell are overwritten.
+
+Three pieces of code are needed:
+
+the code defining SetCellValue itself
+
+the macro that is triggered by the worksheet calculation event; and
+
+a utility function IsCellAddress to ensure that target_cell is a valid cell address.
+
+Code for SetCellValue Function
+This code needs to be pasted into a standard module inserted into the workbook. The module can be inserted via the menu for the Visual Basic editor, which is accessed by selecting Visual Basic from the Developer tab of the ribbon.
+
+Option Explicit
+
+Public triggerIt As Boolean
+Public theTarget As String
+Public theValue As Variant
+
+Function SetCellValue(aCellAddress As String, aValue As Variant) As Long
+
+If (IsCellAddress(aCellAddress)) And _
+(Replace(Application.Caller.Address, "$", "") <> _
+Replace(UCase(aCellAddress), "$", "")) Then
+triggerIt = True
+theTarget = aCellAddress
+theValue = aValue
+SetCellValue = 1
+Else
+triggerIt = False
+SetCellValue = 0
+End If
+
+End Function
+
+Worksheet_Calculate Macro Code
+This code must be included in the code specific to the worksheet in which you will use SetCellValue. The easiest way to do this is to right-click the worksheet's tab in the Home view, select View Code, and then paste the code into the editor pane that comes up.
+
+Private Sub Worksheet_Calculate()
+
+If Not triggerIt Then
+Exit Sub
+End If
+triggerIt = False
+On Error GoTo CleanUp
+Application.EnableEvents = False
+Range(theTarget).Value = theValue
+CleanUp:
+Application.EnableEvents = True
+Application.Calculate
+
+End Sub
+
+Code for IsCellAddress Function
+This code can be pasted into the same module as the SetCellValue code.
+
+Function IsCellAddress(aValue As Variant) As Boolean
+
+IsCellAddress = False
+
+Dim rng As Range ' Input is valid cell reference if it can be
+On Error GoTo GetOut ' assigned to range variable
+Set rng = Range(aValue)
+On Error GoTo 0
+
+Dim colonPos As Long 'convert single cell "range" address to
+colonPos = InStr(aValue, ":") 'single cell reference ("A1:A1" -> "A1")
+If (colonPos <> 0) Then
+If (Left(aValue, colonPos - 1) = _
+Right(aValue, Len(aValue) - colonPos)) Then
+aValue = Left(aValue, colonPos - 1)
+End If
+End If
+
+If (rng.Rows.Count = 1) And _
+(rng.Columns.Count = 1) And _
+(InStr(aValue, "!") = 0) And _
+(InStr(aValue, ":") = 0) Then
+IsCellAddress = True
+End If 'must be single cell address in this worksheet
+Exit Function
+
+GetOut:
+
+End Function

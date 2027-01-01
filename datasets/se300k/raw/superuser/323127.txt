@@ -1,0 +1,86 @@
+Option 1: Built-in Normalization Filters
+Current ffmpeg has three filters that can be directly used for normalization – although they are already quite advanced, so they do not simply apply gain to reach a peak level. If you want a “simple” RMS-based or peak normalization to 0 dBFS (or any other target), go to the last section of this answer.
+
+The basic usage for a filter is:
+
+ffmpeg -i input -filter:a filter output
+
+Here are the three more advanced filters:
+
+loudnorm: loudness normalization according to EBU R128. You can set an integrated loudness target, a loudness range target, or maximum true peak. This is recommended for publishing audio and video and it is used by broadcasters all over the world. You should use this filter in a two-pass mode, so I recommend my wrapper script ffmpeg-normalizefor it (for more info see below).
+
+dynaudnorm: “intelligent” loudness normalization without clipping, which applies normalization dynamically over windowed portions of the file. This may change the characteristics of the sound, so it should be applied with caution. Example for medium-level compression:
+
+ffmpeg -i input.wav -filter:a "dynaudnorm=p=0.9:s=5" output.wav
+
+speechnorm: specifically made for speech normalization. See the examples here.
+
+Also, the volume filter can be used to perform simple volume adjustments. See the Audio Volume Manipulation wiki entry for more.
+
+Option 2: Use the ffmpeg-normalize tool
+Since you should use the loudnorm filter with two passes, and that might be a bit complicated to wrap in a script, I created a Python program to normalize media files, available on PyPi as well. You simply:
+
+download ffmpeg (choose a static build, version 3.1 or higher)
+
+put the ffmpeg executable in your $PATH by either adding it in, for example, /usr/local/bin, or adding its directory to $PATH
+
+Run pip install ffmpeg-normalize
+
+Use ffmpeg-normalize
+
+For example:
+
+ffmpeg-normalize input.mp4 -o output.mp4 -c:a aac -b:a 192k
+
+Or, to simply batch-normalize a number of audio files and write them as uncompressed WAV to an output folder:
+
+ffmpeg-normalize *.m4a -of /path/to/outputFolder -ext wav
+
+The tool supports EBU R128 (default), RMS and peak. Have a look at ffmpeg-normalize -h for more options and check the README for some examples.
+
+Also, it supports re-encoding with other encoders (e.g., AAC or MP3), or automatic merging of the audio back into the video.
+
+Option 3: Manually normalizing audio with ffmpeg
+In ffmpeg you can use the volume filter to change the volume of a track. Make sure you download a recent version of the program.
+
+This guide is for peak normalization, meaning that it will make the loudest part in the file sit at 0 dB instead of something lower. There is also RMS-based normalization which tries to make the average loudness the same across multiple files. To do that, do not try to push the maximum volume to 0 dB, but the mean volume to the dB level of choice (e.g. -26 dB).
+
+Find out the gain to apply
+First you need to analyze the audio stream for the maximum volume to see if normalizing would even pay off:
+
+ffmpeg -i video.avi -af "volumedetect" -vn -sn -dn -f null /dev/null
+
+Replace /dev/null with NUL on Windows.
+
+The -vn, -sn, and -dn arguments instruct ffmpeg to ignore non-audio streams during this analysis. This drastically speeds up the analysis.
+
+This will output something like the following:
+
+[Parsed_volumedetect_0 @ 0x7f8ba1c121a0] mean_volume: -16.0 dB
+[Parsed_volumedetect_0 @ 0x7f8ba1c121a0] max_volume: -5.0 dB
+[Parsed_volumedetect_0 @ 0x7f8ba1c121a0] histogram_0db: 87861
+
+As you can see, our maximum volume is -5.0 dB, so we can apply 5 dB gain. If you get a value of 0 dB, then you don't need to normalize the audio.
+
+Apply the volume filter:
+Now we apply the volume filter to an audio file. Note that applying the filter means we will have to re-encode the audio stream. What codec you want for audio depends on the original format, of course. Here are some examples:
+
+Plain audio file: Just encode the file with whatever encoder you need:
+
+ffmpeg -i input.wav -af "volume=5dB" output.mp3
+
+Your options are very broad, of course.
+
+AVI format: Usually there's MP3 audio with video that comes in an AVI container:
+
+ffmpeg -i video.avi -af "volume=5dB" -c:v copy -c:a libmp3lame -q:a 2 output.avi
+
+Here we chose quality level 2. Values range from 0–9 and lower means better. Check the MP3 VBR guide for more info on setting the quality. You can also set a fixed bitrate with -b:a 192k, for example.
+
+MP4 format: With an MP4 container, you will typically find AAC audio. We can use ffmpeg's build-in AAC encoder.
+
+ffmpeg -i video.mp4 -af "volume=5dB" -c:v copy -c:a aac -b:a 192k output.mp4
+
+Here you can also use other AAC encoders. Some of them support VBR, too. See this answer and the AAC encoding guide for some tips.
+
+In the above examples, the video stream will be copied over using -c:v copy. If there are subtitles in your input file, or multiple video streams, use the option -map 0 before the output filename.

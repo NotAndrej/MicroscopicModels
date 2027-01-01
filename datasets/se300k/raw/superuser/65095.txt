@@ -1,0 +1,93 @@
+One final option that others have suggested around the net is ivman, but that appears to depend on pmount, which you've already stated doesn't work. pmount is abandoned and ivman is nearly the same.
+
+The replacement for ivman is halevt, and it's available in Karmic. It is a reimplementation of ivman (read: "maintained" and "doesn't depend on pmount"). The package isn't available on Jaunty, although you may be able to build it yourself if you aren't planning to upgrade.
+
+Both of these tools sit above the DBus and HAL layers and respond to events from them. Apparently both can run either as a system daemon or as a user-session mount manager (a la Gnome-VFS) -- the /etc/defaults/{ivman,halevt} files are in charge of system settings.
+
+Here are some instructions for tweaking ivman to use /media/<LABEL> mountpoints. It's likely that halevt has a simpler way to do it, but perhaps they'll help you find an answer.
+
+Working with HALEVT
+
+Update: In the interest of getting automagical CD mounts as well, which my UDEV answer doesn't provide, I looked deeper at halevt. I found this blog post which helped explain a lot about the process. I did have to compile my own halevt package for Debian Lenny (fortunately all dependencies were in the lenny-backports section). Once installed, the process was mostly not-horrible:
+
+Make sure system halevt-daemon is enabled in /etc/default/halevt
+
+Allow the system halevt user to mount devices in /etc/PolicyKit/PolicyKit.conf (see below; source)
+
+Modify HAL policy to copy the volume label into the preferred mountpoint in /etc/hal/fdi/policy/preferences.fdi (see below)
+
+If you want CD/DVD support, grab the eject.hal script from the above blogpost, modify, and save in /usr/local/bin.
+
+Modify halevt system config to enable mounts in /etc/halevt/halevt.xml
+
+Add code to your login manager's pre- and post-session scripts to stop the system halevt-daemon when someone logs on, and restart it when they log off.
+
+If you need to restart the HAL and HALEVT daemons to check your new configurations, use this to get them in the right order:
+
+sudo sh -c "/etc/init.d/halevt stop ; /etc/init.d/hal restart ; /etc/init.d/halevt start"
+
+Step 1
+
+Check that START_DAEMON=yes in /etc/default/halevt.
+
+Step 2
+
+In /etc/PolicyKit/PolicyKit.conf, add this inside the <config></config> section:
+
+<match action="org.freedesktop.hal.storage.mount-removable">
+<match user="halevt">
+<return result="yes"/>
+</match>
+</match>
+
+Step 3
+
+In /etc/hal/fdi/policy/preferences.fdi, add this inside the ` section:
+
+<match key="volume.label" empty="false">
+<match key="volume.label" is_absolute_path="false">
+<merge key="volume.policy.desired_mount_point" type="copy_property">volume.label</merge>
+</match>
+</match>
+
+Step 4
+
+The script is good but needs to run /bin/bash; some systems may actually use /bin/dash when /bin/sh is called. So change the top line in the script to make sure you get the right one:
+
+#!/bin/sh <------ old first line
+
+#!/bin/bash <------ new first line
+
+Step 5
+
+This is the fun part. Your system may provide a basic /etc/halevt/halevt.xml already, so you'll have to tailor this for your own use. In my case, my system already provided basic removeables mounting, but I had to add support for CDROM mounting and the eject button.
+
+The blog post I mentioned has a good example XML configuration to look at for your own tweaks. It's mostly about setting up a gnome-mount replacement for the author's fluxbox environment, so his example XML does more than you'll want, but it's a great way to get a feel for what you can do. There are also some good examples in /usr/share/doc/halevt/examples.
+
+I also had to run sudo sh -c "mkdir /var/halevt ; chown halevt:plugdev /var/halevt" before everything would work.
+
+Here's my additions to make automounting CD/DVD work:
+
+<!-- CD/DVD mount -->
+<halevt:Device match="hal.block.device &amp; hal.block.is_volume = true &amp; hal.volume.is_disc = true &amp; hal.volume.disc.has_data = true">
+<halevt:Property name="hal.volume.is_mounted">
+<halevt:Action value="true" exec="halevt-mount -u $hal.udi$ -p $hal.volume.policy.desired_mount_point$ -m 002"/>
+</halevt:Property>
+</halevt:Device>
+
+<!-- CD/DVD eject button support -->
+<halevt:Device match="hal.storage.drive_type = cdrom">
+<halevt:Condition name="EjectPressed" exec='/usr/local/bin/eject.hal $hal.block.device$'/>
+</halevt:Device>
+
+Step 6
+
+Once you've gotten the system halevt-daemon working, you'll need to disable it when you login to GNOME, and restart it again when you log out. (See my answer to this question for non-GDM login managers.) This stuff is theoretical since I don't use it, but it should work.
+
+In /etc/gdm/PreSession/Default, add this to stop the system halevt-daemon:
+
+/etc/init.d/halevt stop
+
+In /etc/gdm/PostSession/Default, add this to restart the system halevt-daemon:
+
+/etc/init.d/halevt start

@@ -1,0 +1,59 @@
+Solved :)
+
+The cause seems to be a strange feature in the UEFI implementation, which can also be seen in the Open Source TianoCore implementation:
+
+https://github.com/tianocore/edk2/blob/master/IntelFrameworkModulePkg/Library/GenericBdsLib/BdsMisc.c#L1425
+
+I ultimately found it after diffing my EFI variable dumps after the last 21MB "loss" and finding interesting variables:
+
+Before losing the last 21MB of memory
+
+Variable NV+RT+BS '4C19049F-4137-4DD3-9C10-8B97A83FFDFA:MemoryTypeInformationBackup' DataSize = 50
+00000000: 09 00 00 00 60 00 00 00-0A 00 00 00 00 01 00 00 *....`...........*
+00000010: 00 00 00 00 00 10 00 00-06 00 00 00 36 3A 00 00 *............6:..*
+00000020: 05 00 00 00 00 02 00 00-03 00 00 00 00 8C 00 00 *................*
+00000030: 04 00 00 00 00 40 00 00-01 00 00 00 00 02 00 00 *.....@..........*
+00000040: 02 00 00 00 78 F2 03 00-0E 00 00 00 00 00 00 00 *....x...........*
+Variable NV+RT+BS '4C19049F-4137-4DD3-9C10-8B97A83FFDFA:MemoryTypeInformation' DataSize = 50
+00000000: 09 00 00 00 60 00 00 00-0A 00 00 00 00 01 00 00 *....`...........*
+00000010: 00 00 00 00 00 10 00 00-06 00 00 00 36 3A 00 00 *............6:..*
+00000020: 05 00 00 00 00 02 00 00-03 00 00 00 00 8C 00 00 *................*
+00000030: 04 00 00 00 00 40 00 00-01 00 00 00 00 02 00 00 *.....@..........*
+00000040: 02 00 00 00 38 E7 06 00-0E 00 00 00 00 00 00 00 *....8...........*
+
+After losing them
+
+Variable NV+RT+BS '4C19049F-4137-4DD3-9C10-8B97A83FFDFA:MemoryTypeInformationBackup' DataSize = 50
+00000000: 09 00 00 00 60 00 00 00-0A 00 00 00 00 01 00 00 *....`...........*
+00000010: 00 00 00 00 00 10 00 00-06 00 00 00 36 3A 00 00 *............6:..*
+00000020: 05 00 00 00 00 02 00 00-03 00 00 00 00 8C 00 00 *................*
+00000030: 04 00 00 00 00 40 00 00-01 00 00 00 00 02 00 00 *.....@..........*
+00000040: 02 00 00 00 38 E7 06 00-0E 00 00 00 00 00 00 00 *....8...........*
+Variable NV+RT+BS '4C19049F-4137-4DD3-9C10-8B97A83FFDFA:MemoryTypeInformation' DataSize = 50
+00000000: 09 00 00 00 60 00 00 00-0A 00 00 00 00 01 00 00 *....`...........*
+00000010: 00 00 00 00 00 10 00 00-06 00 00 00 36 3A 00 00 *............6:..*
+00000020: 05 00 00 00 00 02 00 00-03 00 00 00 00 8C 00 00 *................*
+00000030: 04 00 00 00 82 55 00 00-01 00 00 00 00 02 00 00 *.....U..........*
+00000040: 02 00 00 00 38 E7 06 00-0E 00 00 00 00 00 00 00 *....8...........*
+
+Why is this interesting: All the time I tested stuff, upgraded and downgraded the BIOS, changed settings, etc, these variables never changed (and I assumed they store some information about the make/model of my installed RAM or similar).
+
+Now that my memory decreased, the value of MemoryTypeInformation got backed up as MemoryTypeInformationBackup (overwriting the old backup) and exactly one DWORD in the value changes - at offset 0x34: Old value was 0x4000, new value is 0x5582. The difference is 0x1582 or 5506 in decimal, which exactly matches the number of pages (4K blocks) my memory shrunk last time.
+
+Going a step further: the old value of MemoryTypeInformation and MemoryTypeInformationBackup also differs in exactly one value (at a different offset though, 0x44). When comparing their values again, 0x2F4C0 or 193728 in decimal, is exactly again the number of pages my memory shrunk the time before (when the start address changed from 871F2000 to 57D32000).
+
+Comparing this with the aforementioned TianoCore code, this suddenly makes perfect sense:
+
+This code is triggered whenever the system is about to boot a boot option, and it verifies that the different UEFI memory regions have less allocated pages than stored in MemoryTypeInformation. If not, the memory map is incorrect and the variable is updated (with 125% of what is currently allocated) and a reboot is triggered, so that the memory map can be rebuilt from the latest data. Note that the implementation will never decrease any cached size for any memory type, so any change here will be permanent.
+
+The problem here is that if UEFI boot fails, it will put you back into the boot selection menu (or in case it was a device on the default boot order, the next device is tried). As most UEFI boot loaders do not clean up after themselves in case of boot failure, as soon as the next menu is booted, this code will detect that some more memory has been allocated and therefore decides it has to update the memory map so that the following OS will not get into trouble. Unfortunately this repeats for every boot failure so that eventually there is a "hard limit" of how often you can fail booting :-(
+
+The code in TianoCore also has fallback options in case the variable is missing or malformed (which, if I understand the code correctly may cost you up to two extra reboots, though), but considering the fact that Lenovo even included a Backup variable (which does not exist in TianoCore), I decided not to trust this fallback and reverted to the oldest backup I had, minus 800 MB for the LoaderData type, which gives me an effective 667 MB hardware reserved memory (good enough for now). And it works :)
+
+Lessons learned
+
+When an UEFI boot fails and you return to the boot menu, never try to boot anything else, better reset the system (I hope that will not trigger the code then; if it does, I'll update the post)
+
+EFI Shell has a quite usable hex editor for editing EFI variables and fixing these issues
+
+Even if your vendor cannot or does not want to help you - stay stubborn; eventually you will find a solution (even if months later)

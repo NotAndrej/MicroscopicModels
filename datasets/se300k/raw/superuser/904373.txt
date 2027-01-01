@@ -1,0 +1,57 @@
+There are a lot of answers with scripts to find all hardlinks in a filesystem. Most of them do silly things like running find to scan the whole filesystem for -samefile for EACH multiply-linked file. This is crazy; all you need is to sort on inode number and print duplicates.
+
+With only one pass over the filesystem to find and group all sets of hardlinked files
+
+find dirs -xdev \! -type d -links +1 -printf '%20D %20i %p\n' |
+sort -n | uniq -w 42 --all-repeated=separate
+
+This is much faster than the other answers for finding multiple sets of hardlinked files.
+
+find /foo -samefile /bar is excellent for just one file.
+
+-xdev : limit to one filesystem. Not strictly needed since we also print the FS-id to uniq on
+
+! -type d reject directories: the . and .. entries mean they're always linked.
+
+-links +1 : link count strictly > 1
+
+-printf ... print FS-id, inode number, and path. (With padding to fixed column widths that we can tell uniq about.)
+
+sort -n | uniq ... numeric sort and uniquify on the first 42 columns, separating groups with a blank line
+
+Using ! -type d -links +1 means that sort's input is only as big as the final output of uniq so we aren't doing a huge amount of string sorting. Unless you run it on a subdirectory that only contains one of a set of hardlinks. Anyway, this will use a LOT less CPU time re-traversing the filesystem than any other posted solution.
+
+sample output:
+
+...
+2429 76732484 /home/peter/weird-filenames/test/.hiddendir/foo bar
+2429 76732484 /home/peter/weird-filenames/test.orig/.hiddendir/foo bar
+
+2430 17961006 /usr/bin/pkg-config.real
+2430 17961006 /usr/bin/x86_64-pc-linux-gnu-pkg-config
+
+2430 36646920 /usr/lib/i386-linux-gnu/dri/i915_dri.so
+2430 36646920 /usr/lib/i386-linux-gnu/dri/i965_dri.so
+2430 36646920 /usr/lib/i386-linux-gnu/dri/nouveau_vieux_dri.so
+2430 36646920 /usr/lib/i386-linux-gnu/dri/r200_dri.so
+2430 36646920 /usr/lib/i386-linux-gnu/dri/radeon_dri.so
+...
+
+TODO?: un-pad the output with awk or cut. uniq has very limited field-selection support, so I pad the find output and use fixed-width. 20chars is wide enough for the maximum possible inode or device number (2^64-1 = 18446744073709551615). XFS chooses inode numbers based on where on disk they're allocated, not contiguously from 0, so large XFS filesystems can have >32bit inode numbers even if they don't have billions of files. Other filesystems might have 20-digit inode numbers even if they aren't gigantic.
+
+TODO: sort groups of duplicates by path. Having them sorted by mount point then inode number mixes things together, if you have a couple different subdirs that have lots of hardlinks. (i.e. groups of dup-groups go together, but the output mixes them up).
+
+A final sort -k 3 would sort lines separately, not groups of lines as a single record. Preprocessing with something to transform a pair of newlines into a NUL byte, and using GNU sort --zero-terminated -k 3 might do the trick. tr only operates on single characters, not 2->1 or 1->2 patterns, though. perl would do it (or just parse and sort within perl or awk). sed might also work.
+
+What are hardlinks, really?
+Symlinks are when one name points to another name. Hard links are when multiple names exist for the same file (inode); they all just refer to the inode, not each other.
+
+A directory entry is a string (name) and an inode number. So a filename effectively "points to" an inode. We call it "hard linking" when you have multiple names pointing to the same inode.
+
+When you make a hard link with ln, you specify two file names, but the newly created hard link just references the inode directly, not the filename or path. After a link(2) system call, there's no sense in which one is the original and one is the link.
+
+This is why, as the answers point out, the only way to find all the links is find / -samefile /foo/bar to search the FS for one with the same inode number. One directory entry for an inode doesn't "know about" other directory entries for the same inode, and the inode itself doesn't have references back to dirents that point at it.
+
+The inode only has a reference count. This lets the kernel delete it and free the disk space (for it and the file contents it points to) when the last name for it is unlink(2)ed (and the last open file descriptor is closed, and mmap is munmapped).
+
+This is the "link count" in ls output.

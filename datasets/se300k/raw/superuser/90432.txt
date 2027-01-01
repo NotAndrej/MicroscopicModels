@@ -1,0 +1,36 @@
+Here's a bash script that I whipped up based on harrymc's response.
+
+#!/usr/bin/bash
+
+# NAME
+# nosleep - prevent sleep and hibernation while running a command
+#
+# SYNOPSIS
+# nosleep COMMAND [ARG]...
+
+# Make sure the power scheme gets restored, even if Ctrl-C happens
+cleanup()
+{
+powercfg -setactive $SCHEME_GUID
+powercfg -delete $TMP_GUID
+return $?
+}
+trap cleanup SIGINT
+
+# Disable sleep and hibernate timers
+export SCHEME_GUID=`powercfg -getactivescheme | gawk '{ print $4 }'`
+export TMP_GUID=`powercfg -duplicatescheme $SCHEME_GUID | gawk '{ print $4 }'`
+if [[ -z $TMP_GUID ]]; then
+echo "ERROR: could not duplicate the current power scheme"
+exit 254
+fi
+powercfg -setactive $TMP_GUID
+powercfg -changename $TMP_GUID nosleep "temporary scheme for disabling sleep and hibernation"
+powercfg -change -standby-timeout-ac 0
+powercfg -change -hibernate-timeout-ac 0
+
+# Run the command
+"$@"
+
+powercfg -setactive $SCHEME_GUID
+powercfg -delete $TMP_GUID

@@ -1,0 +1,146 @@
+New version august 2023:
+As new source tree has splitted termbits.h into termbits-common.h and termbits.h
+
+Little bash script:
+From sawdust's answer, there is my solution:
+
+for bauds in $(
+sed -r 's/^#define\s+B([1-9][0-9]+)\s+.*/\1/p;d' \
+/usr/include/asm-generic/termbits*.h ) ;do
+echo $bauds
+stty -F /dev/ttyS0 $bauds && echo Ok.
+done 2>&1 |
+pr -at2
+
+Will render on my host:
+
+50 Ok.
+75 Ok.
+110 Ok.
+134 Ok.
+150 Ok.
+200 Ok.
+300 Ok.
+600 Ok.
+1200 Ok.
+1800 Ok.
+2400 Ok.
+4800 Ok.
+9600 Ok.
+19200 Ok.
+38400 Ok.
+57600 Ok.
+115200 Ok.
+230400 Ok.
+460800 Ok.
+500000 Ok.
+576000 Ok.
+921600 Ok.
+1000000 Ok.
+1152000 Ok.
+1500000 Ok.
+2000000 stty: /dev/ttyS0: unable to perform
+2500000 stty: /dev/ttyS0: unable to perform
+3000000 stty: /dev/ttyS0: unable to perform
+3500000 stty: /dev/ttyS0: unable to perform
+4000000 stty: /dev/ttyS0: unable to perform
+
+That is, but this won't mean it will work!
+
+You have to test them with your cable and your device...
+
+With cleaner output...
+
+hfile=(/usr/include/asm-generic/termbits*.h) ans=(yes no);column < <(
+while read -r bauds;do
+stty -F /dev/ttyS0 $bauds &>/dev/null
+printf '%8d %-3s\n' $bauds ${ans[$?]}
+done < <(
+sed -r 's/^#define\s+B([0-9]{2,})\s+.*/\1/p;d' "${hfile[@]}" ))
+
+May output something like:
+
+50 yes 300 yes 9600 yes 460800 no 1500000 no
+75 yes 600 yes 19200 yes 500000 no 2000000 no
+110 yes 1200 yes 38400 yes 576000 no 2500000 no
+134 yes 1800 yes 57600 yes 921600 no 3000000 no
+150 yes 2400 yes 115200 yes 1000000 no 3500000 no
+200 yes 4800 yes 230400 no 1152000 no 4000000 no
+
+Listing tty devices
+Quick device list, by bash expansion and array manipulation, based on device name.
+
+devs=(/dev/tty?*) devs=(${devs[@]##*/}) devs=(${devs[@]%tty[0-9]*})
+
+But I prefer this: more reliable, based on /sys pseudo fs: (100% pure bash)
+
+#!/bin/bash
+shopt -s globstar extglob
+devs=(/sys/devices/!(virtual)/**/device/tty/tty?*)
+ans=yes hfile=(/usr/include/asm-generic/termbits*.h)
+bauds=()
+for file in "${hfile[@]}"; do
+while read -r lhs rhs _ ; do
+case $lhs$rhs in
+\#defineB[0-9]* ) bauds+=(${rhs#B}) ;;
+esac
+done < "$file"
+done
+declare -A devdone='()'
+for tty in "${devs[@]##*/}";do
+if [[ ! -v devdone["$tty"] ]] &&
+read _ oldrate _ < <(stty -F /dev/$tty 2>/dev/null); then
+echo "[ $tty ]"
+for i in ${!bauds[@]}; do
+rate=${bauds[i]} nc=' '
+(( i == ${#bauds[@]}-1 || ( (1+i) % 6 ) == 0 )) && nc=$'\n'
+stty -F /dev/$tty $rate &> /dev/null
+printf '%8d %-3s%s' $rate ${ans[$?]:-no} "$nc"
+done
+stty -F /dev/$tty $oldrate &>/dev/null
+devdone["$tty"]=yes
+fi
+done
+
+On my host ( with some Arduinos and ESP32 plugged on my USB ), I see:
+
+[ ttyUSB1 ]
+0 no 50 yes 75 yes 110 yes 134 yes 150 yes
+200 yes 300 yes 600 yes 1200 yes 1800 yes 2400 yes
+4800 yes 9600 yes 19200 yes 38400 yes 57600 yes 115200 yes
+230400 yes 460800 yes 500000 yes 576000 yes 921600 yes 1000000 yes
+1152000 yes 1500000 yes 2000000 yes 2500000 yes 3000000 yes 3500000 no
+4000000 no
+[ ttyUSB2 ]
+0 no 50 yes 75 yes 110 yes 134 yes 150 yes
+200 yes 300 yes 600 yes 1200 yes 1800 yes 2400 yes
+4800 yes 9600 yes 19200 yes 38400 yes 57600 yes 115200 yes
+230400 yes 460800 yes 500000 yes 576000 yes 921600 yes 1000000 yes
+1152000 yes 1500000 yes 2000000 yes 2500000 yes 3000000 yes 3500000 no
+4000000 no
+[ ttyUSB3 ]
+0 no 50 no 75 no 110 no 134 no 150 no
+200 no 300 yes 600 yes 1200 yes 1800 yes 2400 yes
+4800 yes 9600 yes 19200 yes 38400 yes 57600 yes 115200 yes
+230400 yes 460800 yes 500000 yes 576000 yes 921600 yes 1000000 yes
+1152000 no 1500000 no 2000000 no 2500000 no 3000000 no 3500000 no
+4000000 no
+[ ttyS1 ]
+0 no 50 yes 75 yes 110 yes 134 yes 150 yes
+200 yes 300 yes 600 yes 1200 yes 1800 yes 2400 yes
+4800 yes 9600 yes 19200 yes 38400 yes 57600 yes 115200 yes
+230400 no 460800 no 500000 no 576000 no 921600 no 1000000 no
+1152000 no 1500000 no 2000000 no 2500000 no 3000000 no 3500000 no
+4000000 no
+[ ttyS0 ]
+0 no 50 yes 75 yes 110 yes 134 yes 150 yes
+200 yes 300 yes 600 yes 1200 yes 1800 yes 2400 yes
+4800 yes 9600 yes 19200 yes 38400 yes 57600 yes 115200 yes
+230400 no 460800 no 500000 no 576000 no 921600 no 1000000 no
+1152000 no 1500000 no 2000000 no 2500000 no 3000000 no 3500000 no
+4000000 no
+
+Important remark:
+Having port configurable to any speed doesn't mean that target device could support this!!
+
+In my dump, the two 1st USB are arduinos and the last ttyUSB3 is an ESP32. And I know I could work at 921'600 with ESP32, but a can't communicate with Arduino with a higher baud rate than 115'200! Even if port if configurable to a max of 3'000'000 bauds!!

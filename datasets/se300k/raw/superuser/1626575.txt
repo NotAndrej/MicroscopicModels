@@ -1,0 +1,70 @@
+...piggybacking off of https://superuser.com/a/1458616/55621 but trying to update it to work with current versions of Chrome. This worked circa Chrome 88 on a Mac.
+
+To download a JSON file with search engine settings:
+
+(function exportSEs() {
+/* Auxiliary function to download a file with the exported data */
+function downloadData(filename, data) {
+const file = new File([data], { type: 'text/json' });
+const elem = document.createElement('a');
+elem.href = URL.createObjectURL(file);
+elem.download = filename;
+elem.click();
+}
+
+let searchEngines = [];
+document.querySelector('settings-ui').shadowRoot
+.querySelector('settings-main').shadowRoot
+.querySelector('settings-basic-page').shadowRoot
+.querySelector('settings-search-page').shadowRoot
+.querySelector('settings-search-engines-page').shadowRoot
+.querySelector('settings-search-engines-list#otherEngines').shadowRoot
+.querySelectorAll('settings-search-engine-entry')
+.forEach($el => searchEngines.push(
+{
+name: $el.shadowRoot.querySelector('#name-column').textContent,
+keyword: $el.shadowRoot.querySelector('#keyword-column').textContent,
+url: $el.shadowRoot.querySelector('#url-column').textContent
+})
+)
+
+downloadData('search_engines.json', JSON.stringify(searchEngines));
+}());
+
+To import settings from a JSON file created using the script above:
+
+(async function importSEs() {
+/* Auxiliary function to open a file selection dialog */
+function selectFileToRead() {
+return new Promise((resolve) => {
+const input = document.createElement('input');
+input.setAttribute('type', 'file');
+input.addEventListener('change', (e) => {
+resolve(e.target.files[0]);
+}, false);
+input.click();
+});
+}
+
+/* Auxiliary function to read data from a file */
+function readFile(file) {
+return new Promise((resolve) => {
+const reader = new FileReader();
+reader.addEventListener('load', (e) => {
+resolve(e.target.result);
+});
+reader.readAsText(file);
+});
+}
+
+const file = await selectFileToRead();
+const content = await readFile(file);
+const searchEngines = JSON.parse(content);
+searchEngines.forEach(({ name, keyword, url }) => {
+/* Actual search engine import magic */
+chrome.send('searchEngineEditStarted', [-1]);
+chrome.send('searchEngineEditCompleted', [name, keyword, url]);
+});
+}());
+
+This is highly likely to break with succeeding versions of Chrome, and there's probably a better way to traverse the dom.

@@ -1,0 +1,40 @@
+Is it possible to perform bind mount as a non-root user in an unshared namespace while preserving your UID and groups?
+
+I want to run a process as my (non-root) user with an unshared bind mount. I can do this.
+
+$ unshare --mount --map-root-user mount --bind foo bar
+
+While this works, I am faking root in this context. I want to run the subsequent process as myself. I can preserve my identity with --map-current-user but obviously mount then fails.
+
+$ unshare --mount --map-current-user mount --bind foo bar
+mount: bar: must be superuser to use mount.
+
+I then had the idea to add a user entry for this mount to /etc/fstab. It works outside the namespace but still stubbornly refuses to work inside it. Of all my attempts, this failure is the one I found most surprising.
+
+$ unshare --mount --map-current-user mount bar
+mount: bar: must be superuser to use mount.
+
+Okay, it's a little unpleasant but how about mounting via sudo? Nope.
+
+$ unshare --mount --map-current-user sudo mount --bind foo bar
+sudo: /etc/sudo.conf is owned by uid 65534, should be 0
+sudo: /usr/bin/sudo must be owned by uid 0 and have the setuid bit set
+
+Fine, the performance may suck but surely the FUSE-based bindfs will work? Nope.
+
+$ unshare --mount --map-current-user bindfs -o nonempty foo bar
+fusermount: mount failed: Operation not permitted
+
+It's awkward but what if I fake root first and then switch user again? There are various ways to do this but they were all nope.
+
+$ unshare --mount --map-root-user runuser -u ${USER} someprocess
+runuser: cannot set groups: Operation not permitted
+
+I then discovered nsenter, which allows you to run a command in the context of a namespace from outside of it. However I use it, it won't let me enter the mount namespace.
+
+nsenter --mount --target 1234 mount bar
+nsenter: reassociate to namespace 'ns/mnt' failed: Operation not permitted
+
+I thought namespaces were supposed to reduce the need for sudo. Is there really no way to do this?
+
+Since originally posting this, I recalled the existence of proot, which actually can do this. I used to be a big fan but I ran into various issues and upstream development slowed. I see that there was a new alpha release recently, which is encouraging, but it still hasn't fixed seccomp and I think I'll need that as the process I want to run is Steam. It also has some fairly high CPU overhead, which I want to avoid. I feel like what I'm asking for shouldn't incur much overhead. proot at least proves that the kernel does allow this and it may just be the userspace tools that are lacking.

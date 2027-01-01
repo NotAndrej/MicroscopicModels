@@ -1,0 +1,83 @@
+Why can't my OpenVPN client access machines on same LAN as OpenVPN server?
+
+I have configured OpenVPN on my Linux server and Windows client according to the instructions here. My client can access the server, but can't get any further onto the LAN.
+
+My Server is 10.23.29.64/24, my OpenVPN subnet is 10.23.30.0/24 and my client is 10.0.0.71/24 so there is no overlap.
+
+My server config file is:
+
+port 53
+proto udp
+dev tun
+ca ca.crt
+cert server.crt
+key server.key
+dh dh1024.pem
+server 10.23.30.0 255.255.255.0
+ifconfig-pool-persist ipp.txt
+push "route 10.23.29.0 255.255.255.0"
+keepalive 10 120
+comp-lzo
+user nobody
+group nobody
+persist-key
+persist-tun
+status openvpn-status.log
+verb 3
+
+My client config is
+
+client
+dev tun
+proto udp
+remote HOSTNAME_REMOVED 53
+resolv-retry infinite
+nobind
+persist-key
+persist-tun
+ca ca.crt
+cert client.crt
+key client.key
+ns-cert-type server
+comp-lzo
+verb 3
+
+When connected, my client gets 10.23.30.6/30 and has 4 routes added:
+
+10.23.29.0 255.255.255.0 10.23.30.5 10.23.30.6 1
+10.23.30.1 255.255.255.255 10.23.30.5 10.23.30.6 1
+10.23.30.4 255.255.255.252 10.23.30.6 10.23.30.6 30
+10.23.30.6 255.255.255.255 127.0.0.1 127.0.0.1 30
+
+My server gets 10.23.30.1/32 (PERHAPS THIS IS THE PROBLEM?)
+
+My client can ping the server on 10.23.30.1 and 10.23.29.64, but it can't get any further than this. What else do I need to do to get this client access to the rest of my LAN?
+
+UPDATE:
+
+I added a static route to my router so it's routing table looked like this
+
+{admin}=>ip rtlist
+Label Destination Gateway Interface Mtc Admin Oper
+10.0.0.138/32 127.0.0.1 loop 0 UP [UP]
+10.0.0.255/32 127.0.0.1 loop 0 UP [UP]
+10.23.29.254/32 127.0.0.1 loop 0 UP [UP]
+10.23.29.255/32 127.0.0.1 loop 0 UP [UP]
+87.115.131.206/32 127.0.0.1 loop 0 UP [UP]
+127.0.0.1/32 127.0.0.1 loop 0 UP [UP]
+255.255.255.255/32 127.0.0.1 loop 0 UP [UP]
+195.166.128.189/32 87.115.131.206 Internet 0 UP UP
+212.159.6.9/32 Internet 10 UP UP
+212.159.6.10/32 Internet 10 UP UP
+10.0.0.0/24 10.0.0.138 LocalNetwork 0 UP [UP]
+10.23.29.0/24 10.23.29.254 LocalNetwork 0 UP [UP]
+10.23.30.0/24 10.23.29.10 LocalNetwork 0 UP [UP]
+0.0.0.0/0 Internet 10 UP UP
+
+but when I did a traceroute from 10.23.29.10 to 10.23.30.1 I got:
+
+traceroute to 10.23.30.1 (10.23.30.1), 30 hops max, 60 byte packets
+1 dsldevice.lan (10.23.29.254) 2073.983 ms 2073.481 ms 74.545 ms
+2 * * *
+
+and all stars until it gave up. This leads me to believe that the traceroute packets are not getting forwarded to 10.23.29.10 like the routing table says that they should be.

@@ -1,0 +1,19 @@
+You can't do that, because Btrfs isn't a block-device RAID array, it is a file system that happens to include data mirroring.
+
+First of all though, by doing what you did (i.e. trying to luksFormat the sdc1 device), you'd get the same failure with any RAID system that Linux includes – even mdraid or dm-raid. They do not actually change how the underlying devices work – they work by giving you a new virtual device that implements the mirroring.
+
+For example, setting up RAID1 via mdadm would create a virtual /dev/md0 block device that you can mkfs or initialize for LUKS. However, even while the RAID array is "online", the original names like /dev/sdc1 continue to represent the individual devices; directly writing to one of them would just go to that single disk and damage the array. The correct way to initialize LUKS over mdadm would be cryptsetup luksFormat /dev/md0, for example.
+
+(Even hardware RAID arrays work the same way; if you had an HP SmartArray card, for example, the OS would only see a virtual RAID disk and none of the individual physical disks.)
+
+So where's the virtual device that Btrfs creates? There is none, because it is not a block-level RAID system; it is a file system on its own, which only happens to support multiple backing devices for data mirroring. (To get encryption with Btrfs you'd need to cut it apart and insert LUKS "in the middle", figuratively speaking.)
+
+(Well, you could use losetup to create a large image file in the Btrfs filesystem and initialize it with LUKS, but then you'd need to put another filesystem inside that LUKS volume, and running Btrfs on top of another Btrfs would be a bit silly.)
+
+This means you can't use LUKS "on top of" Btrfs. If you need data encryption, the other options are:
+
+Set up an ZFS array, as ZFS now has data encryption integrated without needing LUKS.
+
+Use regular mdadm (or dm-raid, or LVM) to create the RAID array, put LUKS on top of that, then use Ext4 or XFS in that LUKS volume. (Possibly Btrfs but not using Btrfs-level data mirroring, only mdadm. I think that's what Synology does...)
+
+Wait a few more years for Btrfs to finally gain file-level encryption, like ZFS or the common 'fscrypt' feature in Ext4 and XFS.

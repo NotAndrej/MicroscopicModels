@@ -1,0 +1,23 @@
+I read here (How are filenames stored?) and here (Doesn't metadata occupy any size?) that metadata are stored in a dedicated part of the file system, but it is not clear for me how much Bytes it will "cost" to send it
+
+File metadata is not some opaque thing that you just get from a filesystem and "send". It's a set of individual parameters that you pick and choose – different protocols send different sets of metadata, and if you were to create your own software for transferring files, you get to decide which fields you want to send and you decide when and how to send them.
+
+The largest kind of metadata – the layout that describes how the file is physically stored on disk – is not only filesystem-dependent but is also completely internal. That is, while you can ask the filesystem about the list of file extents, that's not the kind of metadata you ever need to transfer (or even look at); you just read the file from start to end, and the receiver's filesystem decides on its own storage layout.
+
+Most other fields are either small (such as timestamps) or optional and not necessary to transfer (such as file permissions, which e.g. SMB or NFS will transfer but HTTP will not – and you certainly do not need to, either).
+
+Finally, since this is multiple fields and not just a single opaque chunk of data, the total size also highly depends on how you choose to arrange those fields. For example, do you send the modification time as a textual date or as a 64-bit nanosecond field or as decimal seconds or as a varint or do you just not send it at all?
+
+That is to say, it's difficult if not impossible to give you a ready-to-use "which protocol is best" answer at this stage. You need to spend a few moments studying network protocol designs; at minimum, you should look at how some of those protocols work – their specifications or packet captures – to get a rough idea of how "metadata" works.
+
+If I use FTP for example, does it depend on the source filesystem? On the server filesystem? Or is it related to the FTP protocol?
+
+The source or destination filesystem generally do not matter when using network file transfer protocols, as the entire purpose of such protocols is to abstract away the specifics of the underlying file storage and to define exactly what is sent over the network.
+
+When a client is talking to an FTP server, it knows nothing about the underlying filesystem (and it might not even be a real filesystem; the FTP server could just as well present a MySQL table view as "files"...), all it exchanges is FTP commands – and it only transfers the metadata fields that are defined in FTP.
+
+I read also about block size. Is this problem relevant for data transfer or is it just for data storage (in the later case it is not a problem)?
+
+Both. For example, some transfer protocols apply a checksum to each block (see e.g. XMODEM for a commonly used example); this will slightly increase the total amount of data if everything goes well, but at the same time will massively reduce the amount of data if the link quality is poor and some blocks need to be retransmitted (which will be cheaper than resending the whole file). It's a tradeoff that you adjust depending on your specific needs.
+
+(In this case you can usually assume 'block' and 'packet' as roughly the same. The block size is defined by the transfer protocol used and has nothing to do with the storage.)

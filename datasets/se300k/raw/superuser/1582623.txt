@@ -1,0 +1,106 @@
+Why is there no network connectivity in Ubuntu using WSL 2 behind VPN?
+
+Premise: I'm trying to run Ubuntu as a Windows 10 app using WSL.
+
+TL;DR problem: When Ubuntu uses WSL 2, network connectivity "disappears" when using company VPN.
+
+Trying to get Ubuntu 18.04 (downloaded from the Microsoft Store) running on a Windows 10 work laptop (IT doesn't support Linux - I'm on my own) using WSL 2. When the corporate VPN is turned off, I seem to have network connectivity; when I'm connected to the VPN, suddenly I can't connect (ping, etc.) to anything.
+
+There's probably a cascade of problems to deal with, so I'll try to limit the scope of this question: why does Ubuntu report a wifi0 NIC when it's using WSL 1 but not when using WSL 2 (and does that matter)?
+
+Why can't I connect to anywhere only when using WSL 2 and VPN is enabled? Is the fix just a matter of adding the right nameserver to /etc/resolv.conf? If so, what's a valid value? I've already tried 8.8.8.8 and 8.8.4.4.
+
+Ubuntu 18.04 WSL 1:
+
+$ ifconfig wifi0
+wifi0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST> mtu 1500
+inet 10.0.0.96 netmask 255.255.255.0 broadcast 10.0.0.255
+$ ifconfig eth0
+eth0: flags=64<RUNNING> mtu 1500
+inet 169.254.91.163 netmask 255.255.0.0
+
+$ ping www.google.com # No VPN
+PING forcesafesearch.google.com (216.239.38.120) 56(84) bytes of data.
+64 bytes from any-in-2678.1e100.net (216.239.38.120): icmp_seq=1 ttl=119 time=19.8 ms
+64 bytes from any-in-2678.1e100.net (216.239.38.120): icmp_seq=2 ttl=119 time=22.0 ms
+
+$ ping www.google.com # VPN active
+PING forcesafesearch.google.com (216.239.38.120) 56(84) bytes of data.
+64 bytes from any-in-2678.1e100.net (216.239.38.120): icmp_seq=1 ttl=119 time=19.8 ms
+64 bytes from any-in-2678.1e100.net (216.239.38.120): icmp_seq=2 ttl=119 time=22.0 ms
+
+Ubuntu 18.04 WSL 2:
+
+$ ifconfig wifi0
+wifi0: error fetching interface information: Device not found
+$ ifconfig eth0
+eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST> mtu 1500
+inet 192.168.34.56 netmask 255.255.255.240 broadcast 192.168.34.63
+
+$ ping www.google.com # No VPN
+PING www.google.com (142.250.68.100) 56(84) bytes of data.
+64 bytes from lax31s12-in-f4.1e100.net (142.250.68.100): icmp_seq=1 ttl=118 time=27.7 ms
+64 bytes from lax31s12-in-f4.1e100.net (142.250.68.100): icmp_seq=2 ttl=118 time=19.6 ms
+
+$ ping www.google.com # VPN active -- Both the generated and hand-edited /etc/resolv.conf failed
+^C
+
+Update:
+
+I tried @StuartBrock's promising answer, but unfortunately it didn't work.
+
+In Windows, ipconfig /all yielded the following, that I think are the DNS values for the VPN adapter:
+
+Ethernet adapter vEthernet (Default Switch):
+
+Connection-specific DNS Suffix . :
+Description . . . . . . . . . . . : Hyper-V Virtual Ethernet Adapter
+...
+DNS Servers . . . . . . . . . . . : fec0:0:0:ffff::1%1
+fec0:0:0:ffff::2%1
+fec0:0:0:ffff::3%1
+
+Ethernet adapter vEthernet (WSL):
+
+Connection-specific DNS Suffix . :
+Description . . . . . . . . . . . : Hyper-V Virtual Ethernet Adapter #2
+...
+DNS Servers . . . . . . . . . . . : fec0:0:0:ffff::1%1
+fec0:0:0:ffff::2%1
+fec0:0:0:ffff::3%1
+
+The following lines already exist in /etc/wsl.conf:
+
+[network]
+generateResolvConf = false
+
+...and I've verified that as a result, edited content of /etc/resolve.conf persists across "reboots" (stop/restart of the Ubuntu 18.04 LTS Windows app).
+
+I'm not sure what the fec prefix and %1 suffix are, but the values otherwise look like a IPV6 address. So I went ahead and updated my /etc/resolve.conf accordingly:
+
+user@LOC-USER-LT:~$ cat /etc/resolv.conf
+nameserver 10.0.0.1
+nameserver 10.100.98.237
+nameserver 10.100.98.21
+nameserver fec0:0:0:ffff::1%1
+nameserver fec0:0:0:ffff::2%1
+nameserver fec0:0:0:ffff::3%1
+
+...followed by the same test, i.e. ping www.google.com, and the behavior is unchanged from that originally-described.
+
+The problem is still unchanged after a stop/restart of the Ubuntu 18.04 LTS Windows app.
+
+The problem is also unchanged if I update the /etc/resolve.conf content to remove the fec prefix and %1 suffix, both before and after restarting the Ubuntu 18.04 LTS Windows app:
+
+nameserver 10.0.0.1
+nameserver 10.100.98.237
+nameserver 10.100.98.21
+nameserver 0:0:0:ffff::1
+nameserver 0:0:0:ffff::2
+nameserver 0:0:0:ffff::3
+
+I'm not sure how intelligent vim is about the content of /etc/resolve.conf, but I found it interesting that it chose to red-highlight these new IPV6 values, as though it thought they were invalid:
+
+Update 2:
+
+I wondered whether the order of /etc/resolve.conf content mattered, so I tried placing the new IPV6 values at the top of the file. Interestingly, this did change behavior: instead of hanging for several seconds then failing with stderr ping: www.google.com: Temporary failure in name resolution, instead it immediately returns with the same stderr message.

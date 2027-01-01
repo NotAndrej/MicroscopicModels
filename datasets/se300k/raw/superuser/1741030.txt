@@ -1,0 +1,56 @@
+After some reading (thanks harrymc for the link in the comment), I think I can now understand much better what’s going on.
+
+First of all, it was naive to think that using an UASP-enabled USB-SATA bridge with a recent SATA SSD (that supports TRIMming) would obviously support UNMAPping.
+
+The reality is that an UASP-enabled USB-SATA bridge has two main functions:
+
+the first one is the UAS interface, which is an USB interface to encapsulate SCSI commands,
+
+the second one is a translator that converts SCSI commands to ATA commands.
+
+The set of commands defined by the SCSI protocol is quite big and not all SCSI devices support all commands. Hence, there are several commands that can be used to UNMAP. A SCSI-ATA translator might support one of them, perhaps several of them, but might also support none. In the latter case, it would not be possible to UNMAP block of the SSD. Fortunately, my the SCSI-ATA translator in my USB-SATA bridge does support the UNMAP command.
+
+Because of the richness of the SCSI command set, a driver has to know what features are supported by a device. This is done with some information pages, called VPD (Vital Product Data) pages, provided by the device to the driver. The “first” page is the “Supported VPD pages” page that lists the pages that the device supports.
+
+Normally, the driver would query the “first” page, and then query the interesting pages, if they are supported. As for the ability to UNMAP, the interesting page is the “Logical block provisioning” page.
+
+With linux, one can query the “Supported VPD pages” and “Logical block provisioning” pages like this:
+
+# sg_vpd -p sv /dev/sdb
+Supported VPD pages VPD page:
+Supported VPD pages [sv]
+Unit serial number [sn]
+Device identification [di]
+Block limits (SBC) [bl]
+Block device characteristics (SBC) [bdc]
+Logical block provisioning (SBC) [lbpv]
+# sg_vpd -p lbpv /dev/sdb
+Logical block provisioning VPD page (SBC):
+Unmap command supported (LBPU): 1
+Write same (16) with unmap bit supported (LBPWS): 0
+Write same (10) with unmap bit supported (LBPWS10): 0
+Logical block provisioning read zeros (LBPRZ): 0
+Anchored LBAs supported (ANC_SUP): 0
+Threshold exponent: 0 [threshold sets not supported]
+Descriptor present (DP): 0
+Minimum percentage: 0 [not reported]
+Provisioning type: 0 (not known or fully provisioned)
+Threshold percentage: 0 [percentages not supported]
+
+Here, one can see that “my” SCSI-ATA translator supports the unmap command but does not support the Write same (16) or Write same (10) commands with unmap bit.
+
+Normally, the driver would read those pages and configure the device accordingly. Unfortunately, there apparently is a history of broken USB devices that lock-up or brick when some VPD pages are queried. Hence, the developpers of the linux kernel decided by default to not query VPD pages for USB-attached SCSI devices, and not set up advances features such as UNMAP.
+
+The good news is that it is still possible to set up those features from userspace, using the special file /sys/block/sdb/device/scsi_disk/1:0:0:0/provisioning_mode (the path may vary). When I plug my adapter, it reads “full”, but I can set it to “unmap” since my device supports the unmap command. The other supported values are “writesame_16”, “writesame_10”, “writesame_zero” and “disabled”.
+
+One can go further and set up an udev rule to configure that device automatically:
+
+ACTION=="add|change", ATTRS{idVendor}=="174c", ATTRS{idProduct}=="55aa", SUBSYSTEM=="scsi_disk", ATTR{provisioning_mode}="unmap"
+
+(the idVendor, idProduct and provisioning_mode depend on the USB-SATA bridge)
+
+Anyway, I cannot recommend doing this since a mistake might brick your device, and even trying to read the VPD pages with sg_vpd might.
+
+I also don’t know how useful it is to set up the discard_max_bytes setting, as suggested by the great Enabling TRIM on an external SSD on a Raspberry Pi article.
+
+Some good news again, there is a patch that bypasses the restriction for USB-attached SCSI devices in some cases where it looks safe to do so, and I guess it should do it for most recent UASP-enabled USB-SATA bridges. I have not (yet) given it a try; it apparently hasn’t made its way to linux 6.0-rc4; I don’t know whether there are plans to request its merge in the near future.

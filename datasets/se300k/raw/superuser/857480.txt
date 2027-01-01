@@ -1,0 +1,96 @@
+At least in my Ubuntu, the "too similar" messages cames out when: "...more than half of the characters are different ones...." (see below for details). thanks to the PAM support, as clearly explained in the @slhck answer.
+
+For other platform, where PAM is not used, the "too similar" messages comes out when: "...more than half of the characters are different ones...." (see below for details)
+
+To further check this statement on your own, it's possible to check the source-code. Here is how.
+
+The "passwd" program is included in the passwd package:
+
+verzulli@iMac:~$ which passwd
+/usr/bin/passwd
+verzulli@iMac:~$ dpkg -S /usr/bin/passwd
+passwd: /usr/bin/passwd
+
+As we're dealing with Open Source technologies, we have unrestricted access to source code. Getting it is as simple as:
+
+verzulli@iMac:/usr/local/src/passwd$ apt-get source passwd
+
+Afterwards it's easy to find the relevant fragment of code:
+
+verzulli@iMac:/usr/local/src/passwd$ grep -i -r 'too similar' .
+[...]
+./shadow-4.1.5.1/NEWS:- new password is not "too similar" if it is long enough
+./shadow-4.1.5.1/libmisc/obscure.c: msg = _("too similar");
+
+A quick check to the "obscure.c" gives out this (I'm cut-and-pasting only the relevant piece of code):
+
+static const char *password_check (
+const char *old,
+const char *new,
+const struct passwd *pwdp)
+{
+const char *msg = NULL;
+char *oldmono, *newmono, *wrapped;
+
+if (strcmp (new, old) == 0) {
+return _("no change");
+}
+[...]
+if (palindrome (oldmono, newmono)) {
+msg = _("a palindrome");
+} else if (strcmp (oldmono, newmono) == 0) {
+msg = _("case changes only");
+} else if (similar (oldmono, newmono)) {
+msg = _("too similar");
+} else if (simple (old, new)) {
+msg = _("too simple");
+} else if (strstr (wrapped, newmono) != NULL) {
+msg = _("rotated");
+} else {
+}
+[...]
+return msg;
+}
+
+So, now, we know that there's a "similar" function that based on the old-one and the new-one check if both are similar. Here's the snippet:
+
+/*
+* more than half of the characters are different ones.
+*/
+static bool similar (const char *old, const char *new)
+{
+int i, j;
+
+/*
+* XXX - sometimes this fails when changing from a simple password
+* to a really long one (MD5). For now, I just return success if
+* the new password is long enough. Please feel free to suggest
+* something better... --marekm
+*/
+if (strlen (new) >= 8) {
+return false;
+}
+
+for (i = j = 0; ('\0' != new[i]) && ('\0' != old[i]); i++) {
+if (strchr (new, old[i]) != NULL) {
+j++;
+}
+}
+
+if (i >= j * 2) {
+return false;
+}
+
+return true;
+}
+
+I haven't reviewed the C code. I limited myself in trusting the comment just before the function definition :-)
+
+The differentiation between PAM and NON-PAM aware platforms is defined in the "obscure.c" file that is structured like:
+
+#include <config.h>
+#ifndef USE_PAM
+[...lots of things, including all the above...]
+#else /* !USE_PAM */
+extern int errno; /* warning: ANSI C forbids an empty source file */
+#endif /* !USE_PAM */

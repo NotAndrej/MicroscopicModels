@@ -1,0 +1,59 @@
+Let's take a look at one example entry pair:
+
+In the the sshd authentication log:
+
+Jan 23 10:54:18 racknerd-64d010 sshd[11592]: Invalid user mrmomeni from 103.86.180.10 port 37374
+Jan 23 10:54:18 racknerd-64d010 sshd[11592]: pam_unix(sshd:auth): check pass; user unknown
+Jan 23 10:54:18 racknerd-64d010 sshd[11592]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=103.86.180.10
+
+And then in fail2ban log:
+
+2024-01-23 10:54:18,765 fail2ban.filter [29045]: INFO [sshd] Found 103.86.180.10 - 2024-01-23 10:54:18
+
+The good news is that fail2ban has spotted the failure, and will have recorded it in its database.
+
+Now check the output from iptables -nvL for fail2ban's sshd chain and confirm there is an entry for the offending IP address. Here's what it might look like:
+
+iptables -nvL f2b-sshd
+Chain f2b-sshd (1 references)
+pkts bytes target prot opt in out source destination
+85 5312 REJECT 0 -- * * 103.86.180.10 0.0.0.0/0 reject-with icmp-port-unreachable
+…
+
+And indeed now you've added that to your question we can see that there are entries being added to the fail2ban chains. This is where the actual work of rejecting inbound traffic occurs, and the rest of fail2ban is all about managing these rules (a Ban results in a new rule; an Unban corresponds to its removal).
+
+The only gotcha is the throwaway comment, "I changed my ssh port to 63xxx". You need to tell fail2ban you've done this!!
+
+[sshd]
+enabled = true
+port = ssh,63xxx
+logpath = %(sshd_log)s
+backend = %(sshd_backend)s
+
+We can confirm that fail2ban is banning traffic on the correct ports with a command like this (if you see nothing where I've got multiport… then it's considering all ports):
+
+iptables -nvL INPUT | awk '!($1+0) || /f2b-/'
+
+Chain INPUT (policy ACCEPT 0 packets, 0 bytes)
+pkts bytes target prot opt in out source destination
+77182 11M f2b-sshd 6 -- * * 0.0.0.0/0 0.0.0.0/0 multiport dports 22,63xxx
+
+Now let's look at your fail2ban.conf, which can be overridden with fail2ban.local or by adding sections to fail2ban.d/:
+
+bantime = 9000000
+findtime = 7200
+maxretry = 2
+
+You've declared that if there are two (or more) entries for the same service and IP address within two hours (7200 seconds) then the IP address will be banned. You've asked for it to be banned for 104 days (9000000 seconds) but this cannot be honoured unless you have also increased dbpurgeage from its default of 28 days to a value of at least 104 days.
+
+Personally, I run two levels, something like this:
+
+ssh with bantime=86400 (one day), findtime=3600 (one hour), maxretry=6 (six attempts)
+
+recidive with bantime=2419200 (four weeks), findtime=432000 (five days), maxretry=3 (three attempts)
+
+This bans groups of six failed ssh attempts within an hour for a day, and if there are three of these bans in a five day period they get banned for a further four weeks.
+
+To allow the bans to be managed this long, I've increased dbpurgeage=2462400 (four weeks and 12 hours).
+
+I also have used a slightly different rule action that bans a host entirely, not just against specific ports such as 22 or 63xxx. But that's for a different day.

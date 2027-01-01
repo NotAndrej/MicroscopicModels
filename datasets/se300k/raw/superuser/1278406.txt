@@ -1,0 +1,75 @@
+Although old, I want to add to the answers, because several of the answers above contain incorrect information. They probably work, but you certainly don't need an external program, or even bcdboot to do it. For reference the correct information is as follows:
+
+Quick BCD background if new to it
+
+BCD is the Windows boot config. It contains numerous sections, each identified by a name (called the "description") and an identifier that looks a bit like this: "{0743bb44-fda6-11e3-90c8-e3ee27f3aec6}".
+
+There are several "well-known identifiers", and bcdedit will helpfully use these instead where it can, (unless you use the /v (verbose) option with /enum). They look like this: "{bootmgr}", "{memdiag}". These are just shorthand names for full identifiers, but are easier to work with. You can use either.
+
+You can list these sections with the following command (the "all" is optional but without it you won't see a full list): bcdedit /enum all.
+
+Typical output:
+
+C:\Windows\system32>bcdedit /enum all
+
+Windows Boot Manager
+--------------------
+identifier {bootmgr}
+device partition=\Device\HarddiskVolume1
+description Windows Boot Manager
+locale en-US
+inherit {globalsettings}
+default {current}
+resumeobject {92b1a1b0-c023-11e3-b3f1-ec4d94108574}
+displayorder {current}
+toolsdisplayorder {memdiag}
+timeout 30
+
+Windows Boot Loader
+-------------------
+identifier {current}
+device partition=C:
+path \Windows\system32\winload.exe
+description Windows 7
+locale en-US
+inherit {bootloadersettings}
+recoverysequence {92b1a1b2-c023-11e3-b3f1-ec4d94108574}
+recoveryenabled Yes
+osdevice partition=C:
+systemroot \Windows
+resumeobject {92b1a1b0-c023-11e3-b3f1-ec4d94108574}
+nx OptIn
+
+Similarly, for ease when it identifies devices, it will use a format like \Device\HarddiskVolume2, but will recognize the partition by its letter ("C:") if one is assigned.
+
+The list produced by /enum all starts with an optional firmware boot manager section (if your motherboard has EFI). Its shorthand name is "{fwbootmgr}". It controls the initial EFI boot choice (whether to use the usual Windows boot manager, or specific devices). Generally you can ignore {fwbootmgr} if present.
+
+Below that is the "Windows Boot Manager" (identifier "{bootmgr}"). This is one that you will work with. It contains the config for the basic menu or whatever else you get on startup (if Windows Boot Manager is working and it can find BCD in the first place).
+
+Below {bootmgr} are any number of "Windows Boot Loader" sections and possibly other sections, each of which controls one action or boot option.
+
+Setting up dual boot using bcdedit (you don't need anything else)
+
+To dual boot, you tell bcdedit to /copy an existing known good Windows Boot Loader entry for your first OS.
+
+/copy to copy an existing entry
+
+{current} is the identifier of the entry you want to copy. Its a shortcut for the current boot item. If that's not the one you want to dual boot, use the correct identifier for the one you do want. The description text for each entry will help find the one you want.
+
+/d "Description for copied entry will be the new item's description
+
+It will make a copy of that entry, give it the stated description, and respond with the new identifier that it has given the copy:
+
+bcdedit /copy {current} /d "Copy of my current Windows Boot Loader"
+
+The entry was successfully copied to {5599a3fc-e4ee-11e7-a5f3-c86000d0b92a}.
+
+That creates an independent entry with the right name, now you need to tell it what to do. As almost nothing's changed in recent OSes, you can just set the device and osdevice to your Win7 partition, and it'll probably work. If needed, look at the output of /enum when you boot into Win7 normally, and copy the entries it seems to expect. But usually it's enough to assign a letter to your 2nd OS temporarily, like "Q", and then the command is: bcdedit /set {NEW_IDENTIFIER} device partition=Q: or something, and the same for osdevice. bcdedit will sort out the drive letters, see below. You can delete the temp drive letter once it's been used in bcd.
+
+Next add it to the list of entries in {bootmgr} using bcdedit /displayorder {NEW_ID} /addlast, and - crucially - tell bcd to display a boot menu using bcdedit /set {bootmgr} displaybootmenu Yes.
+
+Done.
+
+Note - it's safe to use "odd" or "wrong" drive letters in BCD, and it's safe if /enum's output contains them as well.
+
+To be clear, you don't need to worry about your new device being identified as Q: (or whatever it is) when it "should be C:". bcdedit stores the hard drive ID, not the letter. It's purely accepting and displaying Q: to be helpful. If a device has a letter it'll show the letter by default instead of the device ID, for your ease. You can see this by removing or assigning the letter from the 2nd OS in DISKPART or DISKMGMT.MSCand the output of /enum will immediately revert to a \Device instead. It's actually saved the correct hard drive ID, and when it's used to boot, Windows will find that device - the letter is for ease and never actually saved.

@@ -1,0 +1,48 @@
+Apparently, you cannot just verify a site with a single simple request. See https://stackoverflow.com/questions/16244084/how-to-programmatically-check-if-a-certificate-has-been-revoked?lq=1 and older related questions on stackoverflow.
+
+curl did not work with Certificate Revocation Lists for me either, neither on Windows, nor on Linux. Why should you use curl? Openssl seems more appropriate:
+
+openssl s_client -connect www.google.com:443
+
+We get
+
+---
+Certificate chain
+0 s:/C=US/ST=California/L=Mountain View/O=Google Inc/CN=www.google.com
+i:/C=US/O=Google Inc/CN=Google Internet Authority G2
+1 s:/C=US/O=Google Inc/CN=Google Internet Authority G2
+i:/C=US/O=GeoTrust Inc./CN=GeoTrust Global CA
+2 s:/C=US/O=GeoTrust Inc./CN=GeoTrust Global CA
+i:/C=US/O=Equifax/OU=Equifax Secure Certificate Authority
+---
+
+Then we can inspect some certificate:
+
+curl http://pki.google.com/GIAG2.crt | openssl x509 -inform der -text
+
+grep crl in the output of the above command. The interesting parts are:
+
+X509v3 CRL Distribution Points:
+URI:http://crl.geotrust.com/crls/gtglobal.crl
+
+Authority Information Access:
+OCSP - URI:http://gtglobal-ocsp.geotrust.com
+
+Now we can manually inspect crl:
+
+curl http://crl.geotrust.com/crls/gtglobal.crl | openssl crl -inform der -text
+curl http://pki.google.com/GIAG2.crl | openssl crl -inform der -text
+
+Now we see a list of revoked certificates. IMHO, using curl is not enough, another program is required to check certificates. By doing a simple
+
+strace curl https://www.google.com -v
+
+we see that curl is not checking revocations (not even connecting to the relevant places). It just says
+
+* Server certificate:
+* subject: C=US; ST=California; L=Mountain View; O=Google Inc; CN=www.google.com
+* start date: 2014-04-09 11:40:11 GMT
+* expire date: 2014-07-08 00:00:00 GMT
+* subjectAltName: www.google.com matched
+* issuer: C=US; O=Google Inc; CN=Google Internet Authority G2
+* SSL certificate verify ok.

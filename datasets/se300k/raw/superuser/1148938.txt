@@ -1,0 +1,40 @@
+If you enable Postfix's message submission service (on port 587), you can separate "message submission from message relay, allowing each service to operate according to its own rules (for security, policy, etc.)" (RFC 4409).
+
+Under this configuration, since legitimate users must authenticate to use port 587 for message submission, you can safely reject spoofed, unauthenticated mail submitted via port 25.
+
+To enable (SASL-authenticated) message submission on port 587, add a section like the following to Postfix's master.cf:
+
+submission inet n - n - - smtpd
+-o smtpd_tls_security_level=encrypt
+-o smtpd_sasl_auth_enable=yes
+-o smtpd_sasl_type=dovecot
+-o smtpd_sasl_path=private/auth
+-o smtpd_sasl_security_options=noanonymous
+-o smtpd_sasl_local_domain=$myhostname
+-o smtpd_client_restrictions=permit_sasl_authenticated,reject
+-o smtpd_sender_login_maps=hash:/etc/postfix/virtual
+-o smtpd_sender_restrictions=reject_sender_login_mismatch
+-o smtpd_recipient_restrictions=reject_non_fqdn_recipient,reject_unknown_recipient_domain,permit_sasl_authenticated,reject
+
+(Source)
+
+Then, create a Postfix access table (at /etc/postfix/access) specifying how Postfix should respond to certain senders:
+
+allow_this_for_some_reason@mydomain.com OK
+keep_in_hold_queue@mydomain.com HOLD
+mydomain.com REJECT
+
+See the access man page for details.
+
+Run postmap on the access file (to create an indexed lookup table):
+
+postmap /etc/postfix/access
+
+Add appropriate sender restrictions to main.cf:
+
+smtpd_sender_restrictions = permit_sasl_authenticated,
+check_sender_access hash:/etc/postfix/access
+
+Finally, reload the new configuration. On Debian-based systems, this is done using:
+
+sudo service postfix reload

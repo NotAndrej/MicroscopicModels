@@ -1,0 +1,51 @@
+Depending on your exact situation, you have to use different solutions:
+
+Intra-service hostname resolution
+
+Problem: You have multiple containers (/replicas) of the same service serviceX, e.g.:
+
+container a1b3d130275a with hostname serviceX.1.nq4rjbae
+
+container 65040b1cada6 with hostname serviceX.2.m9wl1f1r
+
+container 944704427b9e with hostname serviceX.3.3d08baql
+
+Now, you want to retrieve the hostname of the second (serviceX.2.m9wl1f1r) and the third (serviceX.3.3d08baql) container from within container one ( serviceX.1.nq4rjbae).
+
+Docker provides a solution called container discovery using a DNS query against tasks.$serviceName, e.g.:
+
+nslookup tasks.serviceX
+[...]
+Name: tasks.serviceX
+Address 1: 10.0.0.205 a1b3d130275a (<- resolved locally by /etc/hosts)
+Address 2: 10.0.0.206 serviceX.2.m9wl1f1r
+Address 3: 10.0.0.207 serviceX.3.3d08baql
+
+There are also discussions on making serviceX.{1,2,3} resolvable and therefore creating predictable hostnames.¹ ² ³ ⁴ But by now, none of these is implemented, so this solution only works at runtime.
+
+Note: Setting the hostname using the template feature (like docker service create ... --hostname {{.Service.Name}}.{{.Task.Slot}}) would make the hostnames locally predicatable, but they won't be resolvable by other containers.
+
+Inter-service hostname resolution
+
+Problem: You have mutliple containers of the different services serviceX, serviceY. But only one container per service, e.g.:
+
+container a1b3d130275a with hostname serviceX.1.nq4rjbae
+
+container 65040b1cada6 with hostname serviceY.2.m9wl1f1r
+
+And you want to connect to a container of another service (serviceX) from one service (serviceY) and vice versa. You only have to use the --name parameter:
+
+docker service create --name=serviceX serviceX
+docker service create --name=serviceY serviceY
+
+And you can rely that container a1b3d130275a will be resolvable by hostname serviceX and container 65040b1cada6 by hostname serviceY.
+
+Reference:
+
+¹ Docker - Issue - Cannot access containers by hostname with Docker overlay driver in Swarm Mode
+
+² make task-name as an net-alias to the backing container
+
+³ Define schema for mapping service resources into DNS
+
+⁴ Make service network alias support templating

@@ -1,0 +1,54 @@
+No, you shouldn't have to format and reinstall, as you can convert your disk to allow UEFI booting via gptgen, an excellent opensource project that non-destructively converts a MBR partition table to GPT.
+
+Microsoft published a good tutorial on this process (unabridged), with the abridged version below taking <10 minutes to do:
+
+Backup anything important by creating a system repair disc or using the Windows install media
+
+Identity the hard disk you want to convert via Windows Disk Manager (usually Disk 0)
+
+Download and unzip gptgen, start a cmd prompt as Admin, and run:
+WARNING: You did back up your data, right - this is the point of no-return
+gptgen.exe -w \\.\physicaldrive0
+
+You may or may not see a blue-screen after you run the above command, either is normal
+
+Boot the Windows install disc or system repair disc, choosing language and preferences, then: Repair Your Computer - Troubleshoot - Advanced options - Command Prompt
+
+Run diskpart, identifying the boot disk containing Windows via list disk:
+Disk ### Status Size Free Dyn Gpt
+-------- ------------- ------- ------- --- ---
+* Disk 0 Online 128 GB 0 B *
+
+Select the disk via select disk <#> and verify via list partition:
+Partition ### Type Size Offset
+------------- ---------------- ------- -------
+Partition 1 Primary 350 MB 1024 KB
+Partition 2 Primary 126 GB 350 MB
+
+Delete previous system partition:
+select partition 1
+delete partition
+
+Create the new boot and Microsoft reserved partitions:
+create partition EFI size=100 offset=1
+format quick fs=fat32 label="System"
+assign letter=S
+
+create partition msr size=128 offset=103424
+
+Verify via list partition:
+Partition ### Type Size Offset
+------------- ---------------- ------- -------
+Partition 1 System 100 MB 1024 KB
+Partition 2 Reserved 128 MB 101 MB
+Partition 3 Primary 126 GB 229 MB
+
+Ensure the Windows install is mounted, replacing 3 with the Windows installation, then exit:
+list volume
+select volume 3
+assign letter=C
+
+exit
+
+Generate boot partition data, replacing C: with the Windows installation, then reboot:
+bcdboot C:\Windows /s S: /f UEFI

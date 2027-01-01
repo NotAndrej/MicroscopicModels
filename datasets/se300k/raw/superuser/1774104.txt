@@ -1,0 +1,28 @@
+cryptsetup reencrypt
+I just stumbled upon this rather old question and would like to note that cryptsetup has gained a cryptsetup reencrypt option. The documentation lists examples for reencrypting a device:
+
+Encrypt LUKS2 device (in-place). Make sure last 32 MiB on
+/dev/plaintext is unused (e.g.: does not contain filesystem
+data):
+
+cryptsetup reencrypt --encrypt --type luks2 --reduce-device-size 32m /dev/plaintext_device
+
+The documentation has more examples such as initializing the device at first and taking the device online, encrypting it while it is in use.
+Furthermore the reencryption seems to be resilient in that it can be stopped and restarted, allowing for elaborate use-cases.
+
+Note that the luks header still needs to be written and thus size restrictions apply, meaning that you should be very careful and ideally test your specific scenario (for instance on another device with plausible test data) before attempting this. The --reduce-device-size option has more information on this.
+
+While reencrypting the tool will output information about size, speed, and ETA, making it very user friendly IMHO.
+
+Workflow
+The general workflow would be as follows:
+
+resize the existing filesystem/data to be 32MiB smaller than the surrounding blockdevice (e.g. on btrfs run btrfs fi resize -32m /mnt)
+
+make absolutely 100% sure that the device is not mounted or opened in any other way (if you have mdadm running on top of the device that'd be an issue as it would be trying to recover while the device is written to)
+
+reencrypt the device (e.g. cryptsetup reencrypt --encrypt --type luks2 --reduce-device-size 32m /dev/sda4)
+
+that's it, you can now cryptsetup open like usual, and use the UUID of the blockdevice (the blockdevice itself now has a UUID derived from the luks layer) as usual, for instance in your boot process/initrd
+
+potentially resize the filesystem back to the maximum size provided by the underlying blockdevice (e.g. on btrfs run btrfs fi resize max /mnt)

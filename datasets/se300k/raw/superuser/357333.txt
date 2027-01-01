@@ -1,0 +1,82 @@
+That's (partly) the role of the BIOS.
+
+The Basic Input Output System of the computer is responsible for providing a common interface to operating systems, despite such differences between actual computers.
+
+That said, for graphics specifically, there are different ways of drawing to the screen. There are TTY commands that you can send to the BIOS, but that's only in real mode. If you want to draw anything in protected mode, you need to use VGA to draw things. I can't explain it better than OSDev, so look here for more info -- but basically, you can write to memory (video memory is memory-mapped) starting at address 0xB8000 to draw things on the screen.
+
+If you need higher resolution than VGA, you need to use the VESA BIOS extensions; I'm not familiar with it, but try looking at the GRUB source code for more info.
+
+Some useful references:
+
+GRUB source code:
+
+grub-core/video/i386/pc/vbe.c
+grub-core/video/i386/pc/vga.c
+
+OSDev Wiki (Drawing in Protected Mode)
+
+VESA BIOS Extensions
+
+If you happen to be familiar with D -- I wrote a little boot loader a while back that was able to write to the screen (text only). If you're interested, here's the code:
+
+align(2) struct Cell { char ch; ubyte flags = 0x07; }
+
+@property Cell[] vram()
+{ return (cast(Cell*)0xB8000)[0 .. CONSOLE_WIDTH * CONSOLE_HEIGHT]; }
+
+void putc(char c)
+{
+if (isBochs) { _outp(0xE9, c); } // Output to the Bochs terminal!
+
+bool isNewline = c == '\n';
+while (cursorPos + (isNewline ? 0 : 1) > vram.length)
+{
+for (short column = CONSOLE_WIDTH - 1; column >= 0; column--)
+{
+foreach (row; 0 .. CONSOLE_HEIGHT - 1)
+{
+uint cell = column + cast(uint)row * CONSOLE_WIDTH;
+vram[cell] = vram[cell + CONSOLE_WIDTH];
+}
+vram[column + (CONSOLE_HEIGHT - 1) * CONSOLE_WIDTH].ch = ' ';
+}
+cursorPos = cast(ushort)(cursorPos - CONSOLE_WIDTH);
+}
+if (isNewline)
+cursorPos = cast(ushort)
+((1 + cursorPos / CONSOLE_WIDTH) * CONSOLE_WIDTH);
+else vram[cursorPos++].ch = c;
+}
+
+void putc(char c, ubyte attrib) { vram[cursorPos] = Cell(c, attrib); }
+
+void memdump(void* pMem, size_t length)
+{
+foreach (i; 0 .. length)
+putc((cast(char*)pMem)[i]);
+}
+
+void clear(char clear_to = '\0', ubyte attrib = DEFAULT_ATTRIBUTES)
+{
+foreach (pos; 0 .. vram.length)
+vram[pos] = Cell(clear_to, attrib);
+cursorPos = 0;
+}
+
+@property ushort cursorPos()
+{
+ushort result = 0;
+_outp(0x3D4, 14);
+result += _inp(0x3D5) << 8;
+_outp(0x3D4, 15);
+result += _inp(0x3D5);
+return result;
+}
+
+@property void cursorPos(ushort position)
+{
+_outp(0x3D4, 14);
+_outp(0x3D5, (position >> 8) & 0xFF);
+_outp(0x3D4, 15);
+_outp(0x3D5, position & 0xFF);
+}

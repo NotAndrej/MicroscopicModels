@@ -1,0 +1,34 @@
+After digging through the article linked to in Alexis Tupeck's answer, I was able to set up a Hyper-V Internal Switch, give it a new private IP/subnet, and create a new NAT on this subnet. Then I could set up VMs with static IPs on the subnet, and forward ports to them on the new NAT.
+
+The following example will set up an internal network with the Hyper-V host on 172.16.10.254 /24, and the guest VM on 172.16.10.100.
+
+1. Make a new Hyper-V Internal Switch
+This can either be done through the Hyper-V Manager or through PowerShell:
+
+New-VMSwitch -SwitchName "NAT Switch" -SwitchType Internal
+
+This will create a new network adapter named "vEthernet (NAT Switch)", which we use below.
+
+2. Set up a new IP address/subnet for the Hyper-V host on the new adapter
+We will use 172.16.10.254 here, with a /24 subnet (255.255.255.0).
+
+New-NetIPAddress -IPAddress 172.16.10.254 -PrefixLength 24 -InterfaceAlias "vEthernet (NAT Switch)"
+
+This new Hyper-V host IP will be the gateway for the VMs.
+
+3. Set up a NAT Network on the new subnet:
+New-NetNat -Name NATNetwork -InternalIPInterfaceAddressPrefix 172.16.10.0/24
+
+This sets up Windows to perform network address translation on packets to/from this subnet.
+
+4. Set up a VM on the virtual switch.
+Give it a static IP of 172.16.10.100 - use /24 or 255.255.255.0 for the subnet mask - and set its gateway to the Hyper-V host on 172.16.10.254.
+
+(Assuming the Hyper-V host isn't serving DNS on your new subnet, you can likely just point its DNS servers to the same ones the host is using itself, or something external e.g. 1.1.1.1 or 8.8.8.8.)
+
+You should now be able to reach the Internet from the VM through the Hyper-V host using the NAT.
+
+5. Set up a port-forward on the NAT Network to the VM (e.g. TCP 1443 -> 172.16.10.100:443):
+Add-NetNatStaticMapping -NatName NATNetwork -Protocol TCP -ExternalIPAddress 0.0.0.0/24 -ExternalPort 1443 -InternalIPAddress 172.16.10.100 -InternalPort 443
+
+After this, you should be able to access the VM's port 443 through localhost:1443 on the Hyper-V host.

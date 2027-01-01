@@ -1,0 +1,72 @@
+With bash, if you want to embed newlines in a string, enclose the string with $'':
+
+$ list="One\ntwo\nthree\nfour"
+$ echo "$list"
+One\ntwo\nthree\nfour
+$ list=$'One\ntwo\nthree\nfour'
+$ echo "$list"
+One
+two
+three
+four
+
+And if you have such a string already in a variable, you can read it line-by-line with:
+
+while IFS= read -r line; do
+echo "... $line ..."
+done <<< "$list"
+
+@wheeler makes a good point about <<< adding a trailing newline.
+
+Suppose the variable ends with a newline
+
+list=$'One\ntwo\nthree\nfour\n'
+
+Then the while loop outputs
+
+while IFS= read -r line; do
+echo "... $line ..."
+done <<< "$list"
+
+... One ...
+... two ...
+... three ...
+... four ...
+... ...
+
+To get around that, use a redirection from a process substitution instead of a here-string
+
+while IFS= read -r line; do
+echo "... $line ..."
+done < <(printf '%s' "$list")
+
+... One ...
+... two ...
+... three ...
+... four ...
+
+But now this "fails" for strings without a trailing newline
+
+list2=$'foo\nbar\nbaz'
+while IFS= read -r line; do
+echo "... $line ..."
+done < <(printf '%s' "$list2")
+
+... foo ...
+... bar ...
+
+The read documentation says
+
+The exit status is zero, unless end-of-file is encountered
+
+and because the input does not end with a newline, EOF is encountered before read can get a whole line. read exits non-zero and the while loop completes.
+
+The characters are consumed into the variable though.
+
+So, the absolutely proper way to loop over the lines of a string is:
+
+while IFS= read -r line || [[ -n $line ]]; do
+echo "... $line ..."
+done < <(printf '%s' "$list2")
+
+This outputs the expected for both $list and $list2

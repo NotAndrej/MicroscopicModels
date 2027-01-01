@@ -1,0 +1,33 @@
+Alright, I figured it out with the help of this Trello link. In case anyone else wants to do this, here's the procedure.
+
+Procedure
+
+From a RAID1 array of two disks, one /dev/sda which is faulty and another /dev/sdc known-good:
+
+Disable auto-mounting of this array in /etc/fstab, reboot. Basically, we want btrfs to forget this array exists, as there's a bug where it'll still try to use one of the drives if it's unplugged.
+
+Now that your array is unmounted, execute:
+
+echo 1 | sudo tee /sys/block/sda/device/delete
+
+replacing sda with the faulty device name. This causes the disk to spin down (you should verify this in dmesg) and become inaccessible to the kernel.
+
+Alternatively: just take the drive out of the computer before booting! I chose not to opt for this method, as the above works fine for me.
+
+Mount your array, with -o degraded mode.
+
+Begin a rebalancing operation with sudo btrfs balance start -f -mconvert=single -dconvert=single /mountpoint. This will reorganise the extents on the known-good drive, converting them to single (non-RAID). This will take almost a day to complete, depending on the speed of your drive and size of your array. (mine had ~700 GiB, and rebalanced at a rate of 1 1GiB chunk per minute) Luckily, this operation can be paused, and will keep the array online while it occurs.
+
+Once this is done, you can issue sudo btrfs device remove missing /mountpoint to remove the 'missing' faulty device.
+
+Begin a second rebalance with sudo btrfs balance start -mconvert=dup /mountpoint to restore metadata redundancy. This takes a few minutes on my system.
+
+You're done! Your array is now single mode, with all redundancy removed.
+
+Take your faulty drive outside, and beat it with a hammer.
+
+Troubleshooting
+
+Help, btrfs tried to write to my faulty disk, errored out, and forced it readonly!
+
+Did you follow step 1, and reboot before continuing? It's likely that btrfs still thinks the drive you spun down is present. Rebooting will cause btrfs to forget any errors, and will let you continue.

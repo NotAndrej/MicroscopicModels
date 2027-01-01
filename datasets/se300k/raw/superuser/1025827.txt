@@ -1,0 +1,64 @@
+In Emacs 25 and probably in some earlier versions, the cleanest way of doing this is as follows:
+
+First define:
+
+(defun suppress-messages (old-fun &rest args)
+(cl-flet ((silence (&rest args1) (ignore)))
+(advice-add 'message :around #'silence)
+(unwind-protect
+(apply old-fun args)
+(advice-remove 'message #'silence))))
+
+Then if you want to suppress all the messages produced by some-function you do:
+
+(advice-add 'some-function :around #'suppress-messages)
+
+For instance, I suppress the message "Ispell process killed" produced by the function ispell-kill-ispell (in ispell.el.gz) by writing:
+
+(advice-add 'ispell-kill-ispell :around #'suppress-messages)
+
+If you ever need to re-enable the messages then run:
+
+(advice-remove 'some-function #'suppress-messages)
+
+A few of things to note:
+
+1) All messages produced by some-function will be suppressed as will all messages produced by any lisp function the function calls.
+
+2) Messages produced by C code will not be supressed but that is probably all for the best.
+
+3) You need to make sure -*- lexical-binding: t -*- is contained in the first line of your .el file.
+
+But how do you find out which function called message? You could grep through the code as someone else suggested, but it's easier to let Emacs do the work for you.
+
+If you define:
+
+(defun who-called-me? (old-fun format &rest args)
+(let ((trace nil) (n 1) (frame nil))
+(while (setf frame (backtrace-frame n))
+(setf n (1+ n)
+trace (cons (cadr frame) trace)) )
+(apply old-fun (concat "<<%S>>\n" format) (cons trace args))))
+
+and then do:
+
+(advice-add 'message :around #'who-called-me?)
+
+you will get a backtrace added to the message. From this you can easily see where the message was generated.
+
+You can reverse this with:
+
+(advice-remove 'message #'who-called-me?)
+
+An alternative approach would be to advise the message function and test to see if you want to print the message or not. This is simple if the message in question is a fixed string. E.g. to suppress "Ispell process killed" you could define:
+
+(defun suppress-ispell-message (old-fun format &rest args)
+(if (string= format "Ispell process killed")
+(ignore)
+(apply old-fun format args)))
+
+and then do:
+
+(advice-add 'message :around #'suppress-ispell-message)
+
+This approach soon gets very messy if the message is anything complicated.

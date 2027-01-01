@@ -1,0 +1,59 @@
+A packet being routed rather than received by a local process traverses the filter/FORWARD chain and not the filter/INPUT chain, even if this is caused by the use of NAT. So the current blocking rules in filter/INPUT have no effect. These rules:
+
+-A INPUT -i eth0 -p tcp -m tcp --dport 443 -j BLOCK_CHAIN
+-A INPUT -i eth0 -p tcp -m tcp --dport 80 -j BLOCK_CHAIN
+
+should simply be replaced by:
+
+-A FORWARD -i eth0 -p tcp -m tcp --dport 443 -j BLOCK_CHAIN
+-A FORWARD -i eth0 -p tcp -m tcp --dport 80 -j BLOCK_CHAIN
+
+Obviously, they should be added before the rules allowing access to the web server so they can have any effect. So add them at least before these:
+
+-A FORWARD -i eth0 -o tun+ -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j ACCEPT
+-A FORWARD -i eth0 -o tun+ -p tcp -m tcp --dport 80 --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j ACCEPT
+-A FORWARD -i eth0 -o tun+ -p tcp -m tcp --dport 443 --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j ACCEPT
+
+Because once the initial connection is accepted, all further packets will be short-circuited by this rule:
+
+-A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+
+So they must be blocked the first time they are seen.
+
+Additional remarks:
+
+redundant rules
+
+-A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -i tun+ -j ACCEPT
+-A FORWARD -i tun+ -o eth0 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+The 1st rule above, and also the 2nd rule, each of them separately, make the 3rd rule redundant.
+
+Likewise:
+
+-A FORWARD -i eth0 -o tun+ -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j ACCEPT
+-A FORWARD -i eth0 -o tun+ -p tcp -m tcp --dport 80 --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j ACCEPT
+-A FORWARD -i eth0 -o tun+ -p tcp -m tcp --dport 443 --tcp-flags FIN,SYN,RST,ACK SYN -m conntrack --ctstate NEW -j ACCEPT
+
+The first rule makes the two following redundant.
+
+But all this might have been for testing the current issue.
+
+unless running a very recent kernel (where the issue is fixed), any REJECT rule should not be allowed to reject a packet in INVALID state. Such packet should "only" be DROP-ed, or rare random connection failures of legitimate traffic can happen.
+
+This is now documented in iptables-extensions(8):
+
+Warning: You should not indiscriminately apply the REJECT target to
+packets whose connection state is classified as INVALID; instead, you
+should only DROP these.
+
+(The man page then provides further rationale.)
+
+So typically,
+
+-A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+
+should be followed by:
+
+-A FORWARD -m conntrack --ctstate INVALID -j DROP

@@ -1,0 +1,51 @@
+It depends what sort of a setup you have.
+
+You could have two network interfaces on the computer, connected to two completely distinct networks. In that case, the packets would go out of the interface determined by IP routing and the system might or might not route traffic between the two networks.
+
+E.g. here, anything going to 192.168.0.x would go out of eth0 and through switch #1. If you also have a default route via e.g. 192.168.0.1, everything else not going to 10.1.2.x would also go out of eth0 to the router.
+
++----------+ eth0
+| | 192.168.0.10/24 +------------+ { other computers }
+| computer |-------------------| switch #1 |---- { in 192.168.0.0/24 }
+| | +------------+ { ... }
+| | eth1
+| | 10.1.2.3/24 +------------+
+| |-------------------| switch #2 |---- ...
++----------+ +------------+
+
+The above is the same topology as the one you had in comments. With no connection between the two switches, having the same IP subnet in both interfaces would pretty much only make sense if the system acted as a bridge between the two networks, allowing all hosts on one side to reach the others. Individual hosts would be found the same way a switch finds them: by keeping track where a MAC address was seen, and flooding the traffic to all ports if the location of the destination MAC was not known.
+
+Without bridging, there would be no straightforward way to know which network to use if an application wanted to connect to an address that exists in both places. It'd not be just about finding where a host with that address is located, but that there might be two of them.
+
+On the other hand, if the two switches are connected externally (unlike above), it's be possible to have the two network interfaces connected to the two switches, all on the same layer 2 network and IP subnet, without bridging. This would be used for redundancy/fault tolerance or increased bandwidth.
+
+That could be done with one IP address, if the OS handles failover between the interfaces. E.g. the Linux bonding driver can transparently fail over between two interfaces if one goes down. Traffic would then be sent along the link that's currently active.
+
+Load balancing is not usually possible here if the two switches are independent. But if they're part of a single logical platform that supports it, you could run LACP over the two links, transparently balancing traffic over the two links. With LACP, the traffic is split based on hashing the source and destination addresses.
+
+bond0: eth0 + eth1, 192.168.0.10/24
++----------+
+| | eth0 (bonded) +------------+ { other computers }
+| computer |-------------------| switch #1 |---- { in 192.168.0.0/24 }
+| | +------------+ { ... }
+| | | |
+| | eth1 (bonded) +------------+ |
+| |-------------------| switch #2 |--------+
++----------+ +------------+
+
+It could also be done with two IP addresses, with the application(s) dealing with traffic distribution. This would be similar to just having two independent hosts on the network. (It may require policy-based routing to have the source IP address influence the outgoing interface used.)
+
++----------+ eth0
+| | 192.168.0.10/24 +------------+ { other computers }
+| computer |-------------------| switch #1 |---- { in 192.168.0.0/24 }
+| | +------------+ { ... }
+| | eth1 | |
+| | 192.168.0.11/24 +------------+ |
+| |-------------------| switch #2 |--------+
++----------+ +------------+
+
+Note that while switches have MAC addresses, they're only used for control functions, and are not relevant for data traffic. Switches do keep a table of the host MAC addresses they've seen in each port, and use that to forward data frames to the right places. And the hosts just have routing entries saying "traffic to network N goes out of interface I", or "traffic to network M gets sent to router R via interface J", or routing entries that also take the source address into account. The host will have to use ARP or similar to figure out the destination MAC address, but that's the MAC address of the destination host, not the switch.
+
+Also, "routing" is a network/IP/layer 3 function, not something a switch does. Switches "forward" frames, or maybe just "switch" them. (I'd happily use the latter, though perhaps some might disagree.)
+
+It doesn't matter here if those two network interfaces are on a single (PCI / PCIe) card, on two cards, integrated on the motherboard, or connected via USB or whatever. Just that they're complete independent interfaces, and not just alternate physical connectors for the same actual interface. E.g. many switches have ports that have both a copper connector and an SFP socket, but only one works at a time. And in times of yore, a 10 Mb/s network card often had connectors for twisted pair, coaxial thin Ethernet and the D-15 AUI as alternatives.

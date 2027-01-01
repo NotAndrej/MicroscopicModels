@@ -1,0 +1,37 @@
+With all file-based network filesystems, file permissions are enforced by the server. What ls -l says you can do with a file doesn't necessarily have to match what you can actually do with that file.
+
+For example, if you were using SMB or SSHFS and authenticated to the server as "bart", you would only have the privileges of the user "bart" on the server – it doesn't matter what ls -l reports, it doesn't matter if you are root on the local system; the local uid= option wouldn't have any effect on what your SSHFS account is allowed to do server-side.
+
+But unlike SSHFS (which uses one connection and one set of credentials), NFS was originally designed to be a "system-wide" feature where the same mount could be used by various different users, each with their own privileges – and it was designed to work in homogenous environments together with NIS/YP, a system that ensured that the same accounts had the same UIDs on every machine. Most NFS client features (or lack thereof) still reflect that design.
+
+So with this in mind, UIDs have two completely different and independent usages in NFS: ownership data reported by server and authentication credentials reported by client.
+
+Ownership information reported by server (such as data in ls -l) is handled as part of NFS itself.
+
+(This is where options like uid= would be relevant, but the Linux NFS client doesn't have them, although a few other filesystems do.)
+
+In NFSv4, ownership information can be translated using "idmap": the server converts the UID into a username@domain, the client converts that username back to its local UID. Make sure both sides use the same idmap domain (as reported by nfsidmap -d) – if it differs, set it manually via /etc/idmap.conf. However, this doesn't really let you do anything with that file – it's mostly just visual.
+
+In NFSv3, only a numeric UID can be reported and there is no facility for mapping it – the client always sees the UID that's stored on the server.
+
+However, actual effective privileges rely on information reported by client as they are enforced server-side, not only client-side. This is handled at SunRPC level, so there's no relationship with NFS versions.
+
+Due to the NFS client being designed to be multi-user, its default authentication mechanism is to simply report the accessing user's UID to the server. So if you export and mount the NFS share with sec=sys (the default), then the client always reports your real UID to the server, and the server trusts it without any verification.
+
+Unfortunately, while in theory UIDs could be mapped here before reporting them to the server, there is no such feature in the Linux NFS client at all, and it always reports your real UID.
+
+To solve this, you would need to either synchronize your account's UID across all systems, or use Kerberos authentication via sec=krb5. This requires having a Kerberos KDC server set up.
+
+So in short,
+
+Make sure you're using NFSv4. Run mount or findmnt -u to see what version is being selected.
+
+Run nfsidmap -d and verify that both systems use the same idmap domain. This is by default guessed from the system's FQDN (hostname -f) but it can also be set in /etc/idmapd.conf. This value doesn't need to be a real DNS domain, just an arbitrary string. This should fix the owner shown by ls.
+
+Strongly consider setting up Kerberos, running a KDC on your server (it could be the same server or a different one), and switching NFS to sec=krb5. (Especially if you are using NFS over the Internet!)
+
+You do not need any complex additional components like LDAP or Active Directory or IPA – just the fairly small "krb5kdc" daemon.
+
+(The same Kerberos can also be used for SSH authentication via "GSSAPIAuthentication", not just for NFS.)
+
+If that's not an option, then you will need to change your account's UID on one system to match the other. It's usually just a matter of logging in as root and doing usermod -u (which also chowns the entire home directory).

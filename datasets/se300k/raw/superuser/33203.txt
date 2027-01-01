@@ -1,0 +1,37 @@
+I have had success with the BSD-licensed Linux port of Cuneiform OCR system.
+
+No binary packages seem to be available, so you need to build it from source. Be sure to have the ImageMagick C++ libraries installed to have support for essentially any input image format (otherwise it will only accept BMP).
+
+While it appears to be essentially undocumented apart from a brief README file, I've found the OCR results quite good. The nice thing about it is that it can output position information for the OCR text in hOCR format, so that it becomes possible to put the text back in in the correct position in a hidden layer of a PDF file. This way you can create "searchable" PDFs from which you can copy text.
+
+I have used hocr2pdf to recreate PDFs out of the original image-only PDFs and OCR results. Sadly, the program does not appear to support creating multi-page PDFs, so you might have to create a script to handle them:
+
+#!/bin/bash
+# Run OCR on a multi-page PDF file and create a new pdf with the
+# extracted text in hidden layer. Requires cuneiform, hocr2pdf, gs.
+# Usage: ./dwim.sh input.pdf output.pdf
+
+set -e
+
+input="$1"
+output="$2"
+
+tmpdir="$(mktemp -d)"
+
+# extract images of the pages (note: resolution hard-coded)
+gs -SDEVICE=tiffg4 -r300x300 -sOutputFile="$tmpdir/page-%04d.tiff" -dNOPAUSE -dBATCH -- "$input"
+
+# OCR each page individually and convert into PDF
+for page in "$tmpdir"/page-*.tiff
+do
+base="${page%.tiff}"
+cuneiform -f hocr -o "$base.html" "$page"
+hocr2pdf -i "$page" -o "$base.pdf" < "$base.html"
+done
+
+# combine the pages into one PDF
+gs -q -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -sOutputFile="$output" "$tmpdir"/page-*.pdf
+
+rm -rf -- "$tmpdir"
+
+Please note that the above script is very rudimentary. For example, it does not retain any PDF metadata.

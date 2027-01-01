@@ -1,0 +1,110 @@
+There are certain things I want to see in a directory listing, and so far none of the answers here meets all of the requirements below. My requirements for a directory listing:
+
+Directories and files are sorted alphabetically
+
+Directories are listed first
+
+Symbolic links (symlinks) are sorted like files
+
+Sorting is case-insensitive
+
+Sorting ignores all leading non-alpha characters in a filename
+
+Listing includes the total count of directories (excluding ./ and ../), files, and links
+
+Listing includes the total size (disk usage) of directories and files
+
+The listing has to look the same on Linux and Windows (Git Bash shell) -- this was the hardest to get right since convenient options like --group-directories-first don't work in Git Bash for Windows
+
+After much hacking about, I finally came up with a one-liner (albeit a very long line ;-)) that I'm satisfied with. I have assigned this to an alias named 'dir':
+
+ls -dlF --color * .* | head -n2 && ls -AlF | LC_ALL=C grep "^d" |
+LC_ALL=C sort -k 9df && ls -AlF | LC_ALL=C grep "^[l-]" |
+LC_ALL=C sort -k 9df && echo -e `find -maxdepth 1 -type d ! -name . |
+wc -l` Dir\(s\) `du -hs | cut -f 1`\\t\\t`find -maxdepth 1 -type f |
+wc -l` File\(s\) `find -maxdepth 1 -type f -print0 | du -ch --files0-from=- |
+tail -n 1 | cut -f 1`\\t\\t`find -maxdepth 1 -type l | wc -l` Link\(s\)
+
+To make things easier to manage, I came up with separate commands to output each segment of the directory listing to my liking, then assembled them together using the && operator.
+
+ls -dlF --color * .* | head -n2 -- Extract ./ and ../. We don't want to pass these through sort because they are already in the correct order, and sorting them can result in ../ being listed first. The -d option is to get rid of the "total" line; I like to add -F to show the trailing slash for directories (it will also mark symlinks with "@" when you do a plain ls -F).
+
+ls -AlF | LC_ALL=C grep "^d" | LC_ALL=C sort -k 9df -- Extract the directories and sort them by filename (9th column), ignoring both non-alpha/space characters (d option) and character case (f option). The ls -A option excludes ./ and ../ from the listing since we already extracted them in the previous step. I tend to prefix all grep and sort commands with the LC_ALL=C locale reset so that (1) the output is consistent across Unix shells, and (2) you can sometimes see faster performance since it no longer has the overhead of the heavy UTF-8 character set to deal with.
+
+ls -AlF | LC_ALL=C grep "^[l-]" | LC_ALL=C sort -k 9df -- This is similar to the step above, but this time we are sorting files and symlinks.
+
+find -maxdepth 1 -type d ! -name . | wc -l -- Get the number of directories, excluding ./ and ../.
+
+find -maxdepth 1 -type f | wc -l -- Get the number of files.
+
+find -maxdepth 1 -type l | wc -l -- Get the number of symlinks.
+
+du -hs | cut -f 1 -- Extract the total size of all subdirectories in human-readable format.
+
+find -maxdepth 1 -type f -print0 | du -ch --files0-from=- | tail -n 1 | cut -f 1 -- Extract the total size of all files in human-readable format.
+
+Let's see our new dir alias in action!
+
+BEFORE:
+
+$ ls -alF
+total 22
+drwxr-xr-x 13 Tom Administ 4096 Oct 25 02:38 ./
+drwxr-xr-x 3 Tom Administ 0 Dec 24 2014 ../
+drwxr-xr-x 15 Tom Administ 4096 Sep 17 01:23 .VirtualBox/
+-rw-r--r-- 1 Tom Administ 615 Oct 25 02:38 .aliases
+-rw-r--r-- 1 Tom Administ 12742 Oct 24 11:47 .bash_history
+-rw-r--r-- 1 Tom Administ 3234 Oct 24 15:06 .bash_profile
+drwxr-xr-x 1 Tom Administ 0 Jan 24 2015 .gem/
+-rw-r--r-- 1 Tom Administ 586 Oct 24 03:53 .gitconfig
+drwxr-xr-x 1 Tom Administ 4096 Dec 28 2014 .ssh/
+drwxr-xr-x 4 Tom Administ 0 Jan 24 2015 .travis/
+-rw-r--r-- 1 Tom Administ 6645 Oct 25 02:38 _viminfo
+-rw-r--r-- 1 Tom Administ 4907 Oct 24 15:16 profile
+drwxr-xr-x 1 Tom Administ 0 Oct 24 22:20 tmp/
+
+AFTER:
+
+$ dir
+drwxr-xr-x 13 Tom Administ 4096 Oct 25 02:38 ./
+drwxr-xr-x 3 Tom Administ 0 Dec 24 2014 ../
+drwxr-xr-x 1 Tom Administ 0 Jan 24 2015 .gem/
+drwxr-xr-x 1 Tom Administ 4096 Dec 28 2014 .ssh/
+drwxr-xr-x 1 Tom Administ 0 Oct 24 22:20 tmp/
+drwxr-xr-x 4 Tom Administ 0 Jan 24 2015 .travis/
+drwxr-xr-x 15 Tom Administ 4096 Sep 17 01:23 .VirtualBox/
+-rw-r--r-- 1 Tom Administ 615 Oct 25 02:38 .aliases
+-rw-r--r-- 1 Tom Administ 12742 Oct 24 11:47 .bash_history
+-rw-r--r-- 1 Tom Administ 3234 Oct 24 15:06 .bash_profile
+-rw-r--r-- 1 Tom Administ 586 Oct 24 03:53 .gitconfig
+-rw-r--r-- 1 Tom Administ 4907 Oct 24 15:16 profile
+-rw-r--r-- 1 Tom Administ 6645 Oct 25 02:38 _viminfo
+5 Dir(s) 2.8M 6 File(s) 31K 0 Link(s)
+
+One minor downside is that you cannot have colored listings, since the color control characters surrounding the filenames make the sorting too unreliable.
+
+UPDATE
+
+The alias above was painfully slow when executed from the root directory of a deep file system, so I have updated to this simpler but much more performant command:
+
+ls -AFoqv --color --group-directories-first | tail -n +2 && find -maxdepth 1 -type f -printf '%s\n' | awk '{total+=$1} END {print total" bytes"}'
+
+Sample output:
+
+$ dir
+drwxr-xr-x 1 Tom 0 Mar 29 13:49 .aws/
+drwxr-xr-x 1 Tom 0 Mar 29 13:49 .gem/
+drwxr-xr-x 1 Tom 0 Mar 29 19:32 .ssh/
+drwxr-xr-x 1 Tom 0 Mar 29 13:49 .zbstudio/
+drwxr-xr-x 1 Tom 0 Jun 16 2016 temp/
+drwxr-xr-x 1 Tom 0 Jul 13 2016 vimfiles/
+-rw-r--r-- 2 Tom 365 Mar 30 10:37 .aliases
+-rw-r--r-- 1 Tom 16028 Mar 30 12:12 .bash_history
+-rw-r--r-- 2 Tom 2807 Mar 30 12:12 .bash_profile
+-rw-r--r-- 2 Tom 2177 Mar 29 23:24 .functions
+-rw-r--r-- 1 Tom 1091 Mar 30 10:34 .gitconfig
+-rw-r--r-- 1 Tom 8907 Mar 29 14:45 _viminfo
+-rw-r--r-- 1 Tom 2444 Jul 13 2016 _vimrc
+33819 bytes
+
+Since the new version of Git Bash for Windows supports --group-directories-first, we no longer have to fall back on sort. Even though the new alias doesn't display as much information as the previous alias, the performance gains are more than worth it. As a perk, you also get colors!

@@ -1,0 +1,58 @@
+After reading your question again, It seems you're trying to do something a little different than I am - but I think our end goal is the same.
+
+I don't want to utilize the Vagrant Cloud service for hosting my base boxes, but I want to be able to distribute a development environment to my dev team, and utilize the features of the metadata.json file to maintain a versioning system for the development environment, which will then be available to my development team simply by using the facilities built into vagrant.
+
+The vagrant documentation is really sparse in this area at the time of this writing (8/5/2014), presumably because it's a relatively new feature but I'm sure the fact that VagrantCloud has a paid tier has something to do with it also.
+
+To figure out how to utilize the metadata.json file to version and distribute boxes, I took a look at some of the VMs available on the VagrantCloud. After looking through those, and reading some of the vagrant code - it became pretty easy to figure out how to accomplish my goal.
+
+Package your box as you normally would. In my case, I'm packaging only for virtual box, because that's what our developers will be using to run the Vm. I also package a Vagrantfile with my basebox which does some provisioning for the development environment (setting up shares to appropriate folders, some basic apache configs, error logging, etc)
+
+Create a metadata.json file to describe your base box, mine looks similar to this:
+
+{
+"description": "long box description",
+"short_description": "short box description",
+"name": "company/developer-environment",
+"versions": [{
+"version": "1",
+"status": "active",
+"description_html": "<p>Dev Environment</p>",
+"description_markdown": "Dev Environment",
+"providers": [{
+"name": "virtualbox",
+"url": "http:\/\/vagrant.domain.local/dev/company-developer-environment-1.box"
+}]
+}]
+}
+
+Once I created my metadata.json file, I uploaded it to a local server running on our internal network (vagrant.domain.local/metadata.json). Once I did that, all that was left was to test it out with vagrant:
+
+# add the box to vagrant using the definition from metadata.json
+# (the box is actually downloaded here, so it can take a minute...or 10)
+$ vagrant box add http://vagrant.domain.local/dev/metadata.json
+
+# init the box (this creates a .vagrant folder and a Vagrantfile in the cwd with the appropriate box name)
+$ vagrant init company/developer-environment
+
+# boot the box
+$ vagrant up
+
+Voila, a remotely hosted, shared and versioned, private box that doesn't require usage of the Vagrant Cloud.
+
+As you create new versions of your box, you'll package it up, and edit the metadata.json file. From what I can tell, you can use whatever versioning scheme you want be it semantic versioning (1.0.0, 1.0.1, etc) or just simple whole numbers for versions (1, 2, 3, etc). When your box users vagrant up vagrant automatically checks your metadata.json file for a new version, and will prompt them to do vagrant box update to update the box.
+
+You can also skip the vagrant box add <metadata.json url> and vagrant init bits by defining a base Vagrantfile with the box name and box url, like so:
+
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+
+# Vagrantfile API/syntax version. Don't touch unless you know what you're doing!
+VAGRANTFILE_API_VERSION = "2"
+
+Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
+config.vm.box = "company/developer-environment"
+config.vm.box_url = "https://vagrant.domain.local/dev/metadata.json"
+end
+
+You could distribute a Vagrantfile with those contents, and all users would just be able to vagrant up. Though, I'm unsure about how that works when the versions get updated.

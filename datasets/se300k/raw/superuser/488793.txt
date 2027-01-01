@@ -1,0 +1,33 @@
+Yes, you can create a pool which consists of a mirrored vdev between two partitions.
+
+Yes, you can have two pools each which share a single disk each using their own partition.
+
+Yes, when increasing all the sizes of the disks in a raid-z2 vdev it will increase the available capacity.
+
+But you shouldn't do it. ZFS is best when you give it the entire disk and although partitions 'work', your world is much easier/better with whole disks. If you really wanna do the mirror -> raid-z2 pool transition down the road and are prepared to live within the bounds of 50% use of your mirror I have an alternate idea:
+
+Buy 2 disks (e.g. 2x2TB)
+
+Create a mirrored zpool: zpool create yourPool mirror cXt1d0 cXt2d0
+
+Buy 3+ more identically sized disks. (e.g. 4x2TB)
+
+Create a new filesystem: zfs create yourPool/fake
+
+Create two sparse files: mkfile -n 1TB /yourpool/fake/fakehda
+
+Create a double parity zpool: zpool create yourNewPool raidz2 cXt3d0 cXt4d0 cXt5d0 cXt6d0 /yourpool/fake/fakehda /yourpool/fake/fakehdb
+
+zfs send/recv your filesystems from one pool to the other.
+
+Detach one disk from your mirror zpool detach yourPool cXt1d0
+
+Replace your a fake disk with the real disk zpool replace yourNewPool /yourpool/fake/fakehda cXt1d0
+
+Wait for resilvering to complete. Monitor progress with zpool status yourNewPool.
+
+When it's completed resilvering, murder the mirror zpool destroy yourPool
+
+Re-use the second old disk zpool replace yourNewPool /yourpool/fake/fakehda cXt2d0
+
+During this entire process you would be able to survive any single disk failing without data loss.

@@ -1,0 +1,35 @@
+By monitoring network connections using Little Snitch, I've found that Apple uses the mDNSResponder app in the background to check if the Wi-Fi connection is available. mDNSResponder sends UDP packets to nameservers to check connectivity and resolve hostnames to IPs.
+
+Changing the UDP rule I had previously to allow all UDP packets over Wi-Fi allows mDNSResponder to connect, which means Wi-Fi now reconnects first time after a disconnection. In case it helps others in future, my final pf.conf including Apple's default rules for Mountain Lion looks like this:
+
+#
+# com.apple anchor point
+#
+scrub-anchor "com.apple/*"
+nat-anchor "com.apple/*"
+rdr-anchor "com.apple/*"as
+dummynet-anchor "com.apple/*"
+anchor "com.apple/*"
+load anchor "com.apple" from "/etc/pf.anchors/com.apple"
+
+#
+# Allow connection via Viscosity only
+#
+wifi=en1 #change this to en0 on MacBook Airs and other Macs without ethernet ports
+vpn=tun0
+vpn2=tap0
+
+block all
+
+set skip on lo # allow local traffic
+
+pass on p2p0 #allow AirDrop
+pass on p2p1 #allow AirDrop
+pass on p2p2 #allow AirDrop
+pass quick proto tcp to any port 631 #allow AirPrint
+
+pass on $wifi proto udp # allow only UDP packets over unprotected Wi-Fi
+pass on $vpn # allow everything else through the VPN (tun interface)
+pass on $vpn2 # allow everything else through the VPN (tap interface)
+
+This means that data can now be leaked over Wi-Fi by the small number of applications that use the UDP protocol, unfortunately, such as ntpd (for time synchronisation) and mDNSResponder. But this still seems better than allowing data to travel unprotected over TCP, which is what the majority of applications use. If anyone has any suggestions to improve on this setup, comments or further answers are welcome.

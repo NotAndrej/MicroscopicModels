@@ -1,0 +1,11 @@
+Type=forking is not the right type here. It makes systemd expect the tmux process (run from ExecStart=) to fork. But this tmux not always forks.
+
+If there is no tmux server, the tmux command will fork. The new tmux process will become a server, it will survive after the original tmux process exits. This is exactly what systemd expects from Type=forking. That's why any of the two services works alone.
+
+If there is already a tmux server, the tmux command will communicate with it to create a session; but it won't fork, there is no need to fork. The process will exit without leaving a forked process, still it will report success. My tests indicate that in such situation ExecStop= gets executed. In your case ExecStop= kills the newly created session right away. You don't notice the session is there briefly, you think nothing happens.
+
+One way to deal with the issue is to create a "master" service that starts a tmux server for sure. For it Type=forking is right. You can start a dummy session from it or use start-server (with exit-empty off) and let it run without any session.
+
+Services that create actual sessions should use Type=oneshot with RemainAfterExit=yes, I think. They should want (Wants=) or require (Requires=) the "master" service. I'm not familiar enough with systemd to propose a detailed solution; I'm not even sure if the idea with a "master" service is the best.
+
+Anyway, now you know why in certain circumstances allegedly nothing happens.

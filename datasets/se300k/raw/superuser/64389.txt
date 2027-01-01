@@ -1,0 +1,54 @@
+Here's my suggestion: Use mplayer and oggenc connected with a named pipe.
+
+Use mplayer to decode the audio.
+It can play back a wide variety of
+audio (and video) formats, and it also can play
+multiple files.
+
+Use oggencto encode the audio to
+Ogg Vorbis.
+
+To eliminate the need for a
+temporary file, use a named
+pipe
+to transfer the data between encoder
+and decoder.
+
+Putting that into a script:
+
+#!/bin/sh
+# Usage: ./combine2ogg destination.ogg source1.wma source2.wma ...
+# Requires: mplayer, oggenc
+destination="$1"
+shift
+readpipe="$destination.tmpr"
+writepipe="$destination.tmpw"
+mkfifo "$readpipe"
+mkfifo "$writepipe"
+cat "$writepipe" > "$readpipe" &
+mplayer -really-quiet -slave -nolirc -vc null -vo null -ao "pcm:fast:file=$writepipe" "$@" &
+oggenc --quiet -o "$destination" "$readpipe"
+rm -f "$readpipe"
+rm -f "$writepipe"
+
+Explained:
+
+Take the destination file name from the first command line parameter.
+
+Remove the first command line parameter, leaving only the source file names.
+
+Create a name for a pipe for oggenc to read from.
+
+Create a name for a pipe for mplayer to write to
+
+Create the pipes.
+
+Use cat to continuously dump the writepipe to the readpipe (this helps avoid issues where mplayer may terminate, but prevents oggenc from thinking it's done when this happens)
+
+Decode the audio from the source files using mplayer. Options -really-quiet -slave -nolirc are there to disable messages and to make it not read the keyboard or the remote. Options -vc null -vo null are there to disable video encoding and output. The -ao option directs it to output the audio in WAV format to the named write pipe.
+
+While the previous command is running, simultaneously encode from the named read pipe into Ogg using oggenc.
+
+Remove the named pipes.
+
+Stuff to left to improve: Terminating the script early if one of the commands fails (use set -e), but still properly cleaning up the fifo (trap the necessary signals).

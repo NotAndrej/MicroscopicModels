@@ -1,0 +1,59 @@
+TL;DR It depends on the server's configuration. A quick positive example is one.one.one.one / 1.1.1.1.
+
+I'm assuming you're following the usual lecture on your Computer Networking course about how visiting a website works, which lays out the following procedure:
+
+You enter www.example.com into the browser address bar and hit Enter.
+
+The browser looks up www.example.com in DNS and retrieves its IP addresses.
+
+The browser establishes a TCP connection to one of the learned IP addresses. Since you did not specify a port, the browser will use the default port for the HTTP protocol (80).
+
+The browser sends an HTTP request to the server.
+
+The browser receives an HTTP response and displays the web page.
+
+There could be other factors affecting certain details in the above process, but let's put those aside for now.
+
+The domain name is actually used twice in the process: One for DNS lookup, and the other inside the HTTP request in step 3. HTTP is one of the few protocols where the visiting domain name is sent to the server. In the above example, at a bare minimum, this is what the browser sends to IANA's server (that hosts www.example.com):
+
+GET / HTTP/1.0
+Host: www.example.com
+
+If you visit it through bare IP address (assuming it's 192.0.2.1), your browser will send this over the TCP stream instead:
+
+GET / HTTP/1.0
+Host: 192.0.2.1
+
+Most common HTTP servers (Nginx, Apache, IIS etc.) have a concept called "Virtual Server", which is selecting configuration based on the domain name (the HTTP Host header). This is the part where the answer resides: It depends on the server. Some servers may return the same site for a bare IP Host header, while some others may not. The servers all behave as their administrators configured them.
+
+For Nginx, you may add the server IP to the server_name directive in the same server block as the domain name, or the request gets routed to the default server block (the one with default_server, or the first one if none has `default_server). I'm not familiar with either Apache or IIS, though, but they sure have a similar setting.
+
+More details on factors that could affect the example process:
+
+Before the browser performs a DNS request, it first normalizes what it received from the address bar. So the actual URL that comes to later steps should be http://www.example.com/, with scheme prepended (http://) and a minimal path appended (/).
+
+Depending on network environment and system settings, the browser may query www.example.com twice for both A and AAAA records, which corresponds to IPv4 and IPv6 addresses. This doesn't influence later steps, though.
+
+Obviously, if you enter a URL with a bare IP, DNS will not be involved.
+
+The browser may choose to use HTTPS for a couple of reasons:
+
+If you enter the whole URL into the address bar, and it begins with https://.
+
+The domain has HSTS configured, or better yet, preloaded to the browser. (Try visiting hstspreload.org via plaintext HTTP, and if you succeed, file a bug report for your browser.)
+
+The specific URL was previously visited, and an HTTP 301 redirect from http:// to https:// is cached by the browser.
+
+The browser is configured to "Always use HTTPS".
+
+If the browser decides to use HTTPS instead of plaintext HTTP, a few more changes apply:
+
+The normalized URL begins with https://.
+
+The default port is now 443, the standard port for HTTPS.
+
+TLS is enabled, which adds another point where the domain name is used, in the initial packet called ClientHello, with the Server Name Indication extension. This allows the server to choose a proper certificate before anything is encrypted.
+
+HTTP/2 and HTTP/3 may be used, which changes how the HTTP request inside the TLS layer is serialized. The general idea remains unchanged, as the request still contains the standard host header, with the request line replaced by a new set of pseudo-headers (:method, :path, :scheme and :authority).
+
+If HTTP/3 is used, the connection is no longer run on TCP, but UDP instead. That's the new QUIC transport protocol.

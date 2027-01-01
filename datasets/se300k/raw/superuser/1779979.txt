@@ -1,0 +1,39 @@
+For your requirements (continuous snapshotting, user with root access, hiding backup-action from user) the right choise of the filesystem should be the easiest way to realize your aim.
+
+One keyword you have to keep in mind is "CoW" = "Copy on Write".
+This feature will duplicate data only at the moment of change. Copying a file creates a new pointer to the data only, so no new space is occupied (except by the meta data).
+
+At OS-level a hardlink ln Path1/OrgFile Path2/OrgfileCopy would achieves a similar effect by linking to the same inode (to view inodes use ls -i). But if a software writes to the same file (the inode persists) also the copy will change content — That's no CoW and will not satisfy your expectations.
+
+On a CoW aware filesystem a copy creates a new inode and the pointers of the new inode refer to the data-blocks of the original file. At the time when the file changes, the CoW-feature will copy the old data-blocks to a new location before the new version of the block is written. Like this only the changed blocks reserve new space. – CoW is the core idea of any snapshot, so real snapshots do not duplicate data (occupy new space) at creation time.
+
+At this point using btrfs might be an option, especially as the snapshots can be transferred to other locations, even via ssh (see btrfs send and btrfs receive).
+
+As you preference is a continuously but not time scheduled type of backup, btrfs might not be the choise No 1, as this is time-scheduled and you might loose some short living files.
+
+Similar to btrfs is ZFS, when it comes to snapshots. ZFS' snapshots also represent a state in time but not a continuous description of the changing state. The advantages of ZFS play on other features, i.e. extremely large volumes or native encryption support, making it a favorite for NAS Systems. (Although encrypted on storage, you've to use the option -w to send a snapshot encrypted to its destination: zfs send -w ...)
+
+The other solution is NILFS (better NILFS2).
+
+"NILFS" = "New Implementation of a Log-structured File System" — The whole filesystem is organized like a logfile!
+
+So no data will be overwritten until the end of the filesystem is reached. As its organization follows the logic of a ringbuffer a garbage collector will locate the oldest deletions to free space for new data.
+
+As long as you are not filling the whole disksize with new data or newly created & deteted data by continiously writing/deleting garbage-data (or using a "wipe-disk"-tool), you can reconstruct deletions and changes. This also is true for data someone wrote several times with different data to the identical inode of interest just a few seconds ago.
+
+It is possible to list the "checkpoints" by lscp then create a snapshot by mkcp -s (protecting this state from destruction by garbage collector for some time) and mount a snapshot, even while the current volume is active. — The snapshot can be synced i.e. by rsync to archive a state of interest on an other volume.
+
+See also:
+
+https://www.kernel.org/doc/Documentation/filesystems/nilfs2.txt
+
+Annotation:
+
+The NILFS development has been taken over by the Linux Kernel Team and is currently maintained (despite a possibly first impression when searching the internet).
+
+Original repository of "Ryusuke Konishi" (founder of NILFS / almost inactive)
+
+NILFS2 filesystem branch for Linux kernel (Fork from Linus Torvalds / maintained)
+
+Real Homepage of NILFS: https://nilfs.sourceforge.io —
+(beware of nilfs.org – That's a fake!)

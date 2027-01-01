@@ -1,0 +1,65 @@
+I have a Dell server (Poweredge R420) running Fedora / Red Hat Linux. I installed lm_sensors, but sensors gave me a message saying the kernel drivers were not loaded. I used sensors-detect to find out which sensor I needed, and it turned out I needed IPMI.
+
+Now follows a summary of the probes I have just done.
+Just press ENTER to continue:
+
+Driver `ipmisensors':
+* ISA bus, address 0xca8
+Chip `IPMI BMC KCS' (confidence: 8)
+
+Warning: the required module ipmisensors is not currently installed
+on your system. If it is built into the kernel then it's OK.
+Otherwise, check http://www.lm-sensors.org/wiki/Devices for
+driver availability.
+
+I checked the page, that advised me to use ipmitool. I installed it, but still it wouldn't work:
+
+$ ipmitool sensor
+Could not open device at /dev/ipmi0 or /dev/ipmi/0 or /dev/ipmidev/0: No such file or directory
+Get Device ID command failed
+Unable to open SDR for reading
+
+After some more research, I came across this page:
+http://osdir.com/ml/hardware.ipmitool.devel/2008-02/msg00012.html
+
+Their script ipmimod.sh worked out-of-the-box for me:
+
+#!/bin/bash
+
+#IPMI kernel module installer for Redhat-style machines
+#dranch-3r7Miqu9kMnR7s880joybQ@xxxxxxxxxxxxxxxx
+
+#07/26/06 - use absolute paths for modprobe
+#05/01/06 - orig version
+
+/sbin/modprobe ipmi_devintf
+
+maj=`cat /proc/devices | awk '/ipmidev/{print $1}'`
+echo $maj
+if [ -c /dev/ipmi0 ]
+then
+rm -f /dev/ipmi0
+/bin/mknod /dev/ipmi0 c $maj 0
+else
+/bin/mknod /dev/ipmi0 c $maj 0
+fi
+
+IPMI_DRIVERS="ipmi_si ipmi_si_drv ipmi_kcs_drv"
+for driver in $IPMI_DRIVERS; do
+find /lib/modules/`uname -r`/kernel/drivers/char/ipmi | grep $driver > /dev/null
+RETURN_VALUE=$?
+if [ $RETURN_VALUE -eq 0 ] ; then
+#Here are specific memory locations for Supermicro AOC-type IPMI cards
+/sbin/modprobe $driver type=kcs ports=0xca8 regspacings=4
+break
+fi
+done
+
+After running that, I am finally able to see the CPU temperature:
+
+$ ipmitool sensor | grep Temp
+Inlet Temp | 24.000 | degrees C | ok | na | -7.000 | 3.000 | 42.000 | 47.000 | na
+Temp | na | degrees C | na | na | 3.000 | 8.000 | 77.000 | 83.000 | na
+Temp | na | degrees C | na | na | 3.000 | 8.000 | 77.000 | 83.000 | na
+
+I hope this helps anyone with dell servers having difficulty to get the temperatures.

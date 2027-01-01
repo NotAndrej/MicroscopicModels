@@ -1,0 +1,71 @@
+I managed to find a solution to this. The basic concept is fairly simple, but it has a couple of gotchas to work around.
+
+The solution involves making use of pulseaudio's ability to create virtual audio sources, and the paplay tool to play media into that audio device.
+
+Setting up the docker container
+
+I needed to make my own Docker image, based on the Ubuntu/Chrome/Selenium image that I was already using, to install the pulseaudio package, tweak the entrypoint to launch it, and add some audio files to play back.
+
+dockerfile:
+
+FROM selenium/standalone-chrome-debug
+
+# Install pulse audio
+RUN apt-get -qq update && apt-get install -y pulseaudio
+
+# Copy some media files into place
+RUN mkdir -p /opt/media
+COPY audio1.wav /opt/media/audio1.wav
+COPY audio2.wav /opt/media/audio2.wav
+
+# Use custom entrypoint
+COPY entrypoint.sh /opt/bin/entrypoint.sh
+
+ENTRYPOINT /opt/bin/entrypoint.sh
+
+Then, I needed a custom entrypoint to start the pulseaudio server and configure a custom audio source, before starting the standard Selenium startup entry point.
+
+There's two virtual devices here so that one can be used for audio playback without that being piped into the virtual microphone.
+
+entrypoint.sh
+
+# Load pulseaudio virtual audio source
+pulseaudio -D --exit-idle-time=-1
+
+# Create virtual output device (used for audio playback)
+pactl load-module module-null-sink sink_name=DummyOutput sink_properties=device.description="Virtual_Dummy_Output"
+
+# Create virtual microphone output, used to play media into the "microphone"
+pactl load-module module-null-sink sink_name=MicOutput sink_properties=device.description="Virtual_Microphone_Output"
+
+# Set the default source device (for future sources) to use the monitor of the virtual microphone output
+pacmd set-default-source MicOutput.monitor
+
+# Create a virtual audio source linked up to the virtual microphone output
+pacmd load-module module-virtual-source source_name=VirtualMic
+
+# Allow pulse audio to be accssed via TCP (from localhost only), to allow other users to access the virtual devices
+pacmd load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1
+
+# Configure the "seluser" user to use the network virtual soundcard
+mkdir -p /home/seluser/.pulse
+echo "default-server = 127.0.0.1" > /home/seluser/.pulse/client.conf
+chown seluser:seluser /home/seluser/.pulse -R
+
+# Start Selenium-Chrome-Standalone
+/opt/bin/entry_point.sh
+
+Because I want to use the audio device in a Selenium-controlled instance of Chrome, which is run as the "seluser" user, I needed to expose the virtual soundcard via TCP (for localhost connections only), and then configure the seluser to use that networked soundcard.
+No additional setup is required. The virtual source is the only audio input device on the Docker image, so Chrome will use it automatically. All that remains is building and running the docker container.
+
+Playing the audio
+
+Once the container is running, I used paplay to send media into the virtual output device, which I named "MicOutput" above. That can be triggered via an exec command:
+
+docker exec -t -i TestContainerName paplay --device=MicOutput /opt/media/audio2.wav
+
+And that's it.
+
+Of course, I also needed to use "--use-fake-ui-for-media-stream" option in the Chrome Capbilities when configuring my Selenium WebDriver, to let Selenium use the device without asking, but had to make sure not to use the "--use-fake-device-for-media-stream" option, as that would replace the fake input device with Chrome's built-in one.
+
+Thanks to spacepickle's answer to this question for putting me on the right track, and Eli Billauer's post on using Pulse audio for multiple users

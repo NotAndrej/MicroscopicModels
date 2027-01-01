@@ -1,0 +1,33 @@
+Use this kernel module to disable the kill system call on amd64.
+
+Use at your own risk. Devastating side effects are expected.
+
+#include <linux/module.h>
+
+MODULE_LICENSE("GPL");
+
+int __init init(void) __attribute__((noreturn))
+{
+unsigned long long cr0 = read_cr0();
+write_cr0(cr0 & ~(1 << 16)); /* Clear Write Protection (WP) bit */
+*(unsigned char *)sys_kill = 0xc3; /* opcode for "ret" */
+write_cr0(cr0);
+
+/* This makes sure that delete_module below won't complain */
+__this_module.refcnt = 1;
+__this_module.state = MODULE_STATE_LIVE;
+
+asm volatile
+(
+"mov %0, %%rsp\n\t" /* It seems GCC refuses to mess with the stack pointer */
+"jmp sys_delete_module\n\t" /* call delete_module(name, flags) */
+:: "r"(current->stack + THREAD_SIZE - sizeof(struct pt_regs) - 8), "D"(__this_module.name), "S"(0) :
+);
+}
+
+void __exit exit(void)
+{
+return;
+}
+
+Compile it like you would any other module. Then use insmod on it.

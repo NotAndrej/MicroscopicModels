@@ -1,0 +1,35 @@
+Shouldn't my machine have a /dev/ram0 file?
+
+Yes and no, but mostly no.
+
+Linux indeed has a "ramdisk" driver that could provide /dev/ram# devices, and it might be available on your system, but it is usually not loaded by default and those device nodes will not exist unless you load that driver first. To do so, insert the brd.ko kernel module and you should get 8 or 16 ram devices:
+
+# modprobe brd
+
+If the driver was not loaded, and your script blindly went and created /dev/ram0 using dd, then it did not create a ramdisk this way – it created a file. (You should actually remove that before loading the "brd" driver.)
+
+However, by some luck, your script still ends up achieving the goal of "better write speeds" even without /dev/ram0 being available. This is because on most Linux systems, the entire /dev is not stored on physical disk, but has a tmpfs filesystem mounted on it1.
+
+A "tmpfs" is already in-memory – it is kind of like using a ramdisk, except ramdisks are fixed-size and need to be combined with another filesystem, whereas a tmpfs is dynamically-sized on its own.
+
+So any new file you create in /dev – and sometimes in /tmp, too2 – will be stored completely in memory. Even though your script didn't establish a real old-style "ramdisk", but merely created a regular file3 named "/dev/ram0", the fact that it's stored on tmpfs means you still get the expected speed increase.4
+
+(But you would've gotten that by pointing your ./writeTest program directly at /dev/testfile, too.)
+
+So in short, while Linux has ramdisks, tmpfs is the modern replacement of ramdisks in just about every situation. You don't need to decide on its size, or to explicitly "mkfs" a filesystem – just mount a tmpfs wherever you need one:
+
+# mount -t tmpfs horse /tmp/ramdisk
+
+1 (On most Linux systems nowadays, /dev uses "devtmpfs", a special tmpfs variant where device nodes automatically spring into existence as soon as a driver recognizes a device; e.g. as soon as you load the 'brd' driver, /dev/ram0 will appear entirely on its own. But other than that it behaves like a regular tmpfs.)
+
+2 (Use findmnt or mount to check whether your distribution indeed mounts a tmpfs on /tmp or not.)
+
+3 (And even though it's a file, you can still mount it like a disk because the mount command was updated in 2011 to automatically set up a "loop device" without requiring -o loop to be specified.)
+
+And the results aren’t quite convicing, because the RAM file takes 8s and the hard disk file takes 11s, which doesn't seem the improvment I should get, right?
+
+One reason you see both tests running equally fast is that writes are buffered in memory – your program doesn't wait for each write to be fully committed to disk before continuing with the next; instead, everything is written to disk in short bursts.
+
+(And because your program seeks back to 0 and overwrites the data in full, there probably isn't that much that needs to be moved from buffer to disk.)
+
+The other reason you see both tests running fast is because modern HDDs are quite fast, and SSDs even more so. Meanwhile, if your assignment asks you to set up a ramdisk, that makes me think it was written in 1999 with the expectation of disk speeds being in tens of MB/s.

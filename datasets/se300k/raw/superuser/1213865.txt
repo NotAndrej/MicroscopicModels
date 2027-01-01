@@ -1,0 +1,35 @@
+I've done this on Windows. The idea is to bind the outgoing network packages to VPN's interface. People suggest ForceBindIP for this, but thanks to this answer I've got an idea to use proxy. The downside of this method is that either your apps have to have proxy support or you'll have to use a proxifier (see here and here). The upside is that this way you'll be able to limit the use of VPN in the browser to specific domains using FoxyProxy or similar add-ons.
+
+I use 3proxy in SOCKS mode and bind its external interface to VPN's IP. OpenVPN is used for the VPN connection.
+
+In my .ovpn file (client, dev tun) I've added these lines:
+
+route-nopull
+route 0.0.0.0 0.0.0.0 vpn_gateway
+pull-filter ignore "dhcp-option DNS "
+script-security 2
+up 'c:\path\to\up.cmd'
+down 'c:\path\to\down.cmd'
+
+route-nopull to ignore routes pushed from the server. In your case you might need to comment out redirect-gateway instead.
+
+route to add a route for this interface, without this line it won't be used even if the app is bound to it.
+
+pull-filter to preserve pushed DNS that otherwise will be dropped by route-nopull together with the pushed routes. This option is supported starting with OpenVPN 2.4, if you have to stick with OpenVPN 2.3 (latest release for Windows XP), you'll have to add two dhcp-option DNS x.x.x.x lines with hardcoded IPs instead.
+
+script-security 2 to allow scripting.
+
+up script:
+
+cd %~dp0
+echo auth none> 3proxy-openvpn.conf
+echo internal 127.0.0.1>> 3proxy-openvpn.conf
+echo external %4>> 3proxy-openvpn.conf
+echo socks>> 3proxy-openvpn.conf
+start /b 3proxy.exe 3proxy-openvpn.conf
+
+down script:
+
+taskkill /f /im 3proxy.exe
+
+Thus, after you connect to VPN using this config, 3proxy.exe process will be started and a localhost-limited SOCKS5 proxy with DNS resolution capability will run on the 1080 port, now just configure your app to use localhost:1080 SOCKS proxy.

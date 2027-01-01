@@ -1,0 +1,25 @@
+Why 99?
+
+This is not actually a maximum. It's a threshold, where the IDs for "system" accounts stop and the IDs for "real person" accounts start. It's fairly arbitrary and variable, too. There's no real reason for it to be 99 except that 100 is a handy round number.
+
+It's a handy round number agreed upon by the various password and group database management tools for a platform. On Debian version 7, for example, the useradd and groupadd tools look in /etc/login.defs for the ranges of UIDs and GIDs that count as "system" and "user", and the latter range is 1000 to 60000 for both UIDs and GIDs.
+
+Why 65534?
+
+Firstly because there are two widespread conventions in POSIX system calls:
+
+A return value of -1 (cast to the return type) indicates an error, with the error number available from the errno macro.
+
+An input value of -1 indicates "don't change".
+
+These aren't universal conventions. Notice that there's no possibility of an error return from the geteuid() system call, for example. (Processes always have effective UIDs.) So there's no static_cast<uid_t>(-1) to worry about there. But at least one of them applies to UIDs and GIDs. In the setreuid() and setregid() system calls an argument of -1 means "no change". So static_cast<uid_t>(-1) and static_cast<gid_t>(-1) aren't properly usable as actual IDs.
+
+Secondly because UIDs and GIDs on Linux used to be 16-bit.
+
+This changed to 32-bit around the turn of the century, but its echoes live on, and it is actually more subtle than it at first appears. -1 cast to a 16-bit unsigned integer, which is what uid_t and gid_t (at the system call interface) used to be, is of course 65535 as you observed. So this wasn't a usable UID or GID.
+
+However, for the benefits of programs that used the 16-bit API on kernels that had switched to 32-bit uid_t and gid_t, Linux defined a "overflow UID" and an "overflow GID". This was because at various points there were some fairly nasty interactions due to the casting done between 16-bit and 32-bit. 16-bit programs saw UID 65536 as the superuser when the kernel didn't. Older kernels saw UID 131072 as the superuser when applications code didn't.
+
+The "overflow UID" and "overflow GID" essentially mapped all 32-bit UIDs and GIDs greater than 65535 to 65534 for 16-bit code. This means that a second value, 0xFFFE, was now unusable as a real UID or GID value.
+
+And, of course, -1 cast to the the 32-bit UID and GID type is also unusable.

@@ -1,0 +1,52 @@
+Although the accepted answer and others here do the job, if you have a very large tree, all of them will sort the whole bunch of files.
+
+Better would be if we could just list them and keep track of the oldest, without the need to sort at all.
+
+That's why I came up with this alternative solution (has some bugs, see edits):
+
+ls -lRU $PWD/* | awk 'BEGIN {cont=0; oldd=strftime("%Y%m%d"); } { gsub(/-/,"",$6); if (substr($1,0,1)=="/") { pat=substr($1,0,length($0)-1)"/"; }; if( $6 != "") {if ( $6 < oldd ) { oldd=$6; oldf=pat$8; }; print $6, pat$8; count++;}} END { print "Oldest date: ", oldd, "\nFile:", oldf, "\nTotal compared: ", count}'
+
+I hope it might be of any help, even if the question is a bit old.
+
+Edit 1: this changes allow parsing files and directories with spaces. It is fast enough to issue it in the root / and find the oldest file ever (modification time).
+
+ls -lRU --time-style=long-iso "$PWD"/* | awk 'BEGIN {cont=0; oldd=strftime("%Y%m%d"); } { gsub(/-/,"",$6); if (substr($0,0,1)=="/") { pat=substr($0,0,length($0)-1)"/"; $6="" }; if( $6 ~ /^[0-9]+$/) {if ( $6 < oldd ) { oldd=$6; oldf=$8; for(i=9; i<=NF; i++) oldf=oldf $i; oldf=pat oldf; }; count++;}} END { print "Oldest date: ", oldd, "\nFile:", oldf, "\nTotal compared: ", count}'
+
+Command explained:
+
+ls -lRU --time-style=long-iso "$PWD"/* lists all files (*), long format (l), recursively (R), without sorting (U) to be fast, and pipe it to awk
+
+Awk then BEGIN by zeroing the counter (optional to this question) and setting the oldest date oldd to be today, format YearMonthDay.
+
+The main loop first
+
+Grabs the 6th field, the date, format Year-Month-Day, and change it to YearMonthDay (if your ls doesn't output this way, you may need to fine tune it).
+
+Using recursive, there will be header lines for all directories, in the form of /directory/here:. Grab this line into pat variable. (substituting the last ":" to a "/"). And sets $6 to nothing to avoid using the header line as a valid file line.
+
+if field $6 has a valid number, it's a date. Compare it with the old date oldd.
+
+Is it older? Then save the new values for old date oldd and old filename oldf. BTW, oldf is not only 8th field, but from 8th to the end. That's why a loop to concatenate from 8th to the NF (end).
+
+Count advances by one
+
+END by printing the result
+
+Running it:
+
+$ time ls -lRU "$PWD"/* | awk ... etc.
+
+Oldest date: 19691231
+File: /home/.../.../backupold/.../EXAMPLES/how-to-program.txt
+Total compared: 111438
+real 0m1.135s
+user 0m0.872s
+sys 0m0.760s
+
+EDIT 2: Same concept, better solution using find which can look at the access time (%A, or use %T with the first printf for modification time or %C for status change instead).
+
+find . -wholename "*" -type f -printf "%AY%Am%Ad %h/%f\n" | awk 'BEGIN {cont=0; oldd=strftime("%Y%m%d"); } { if ($1 < oldd) { oldd=$1; oldf=$2; for(i=3; i<=NF; i++) oldf=oldf " " $i; }; count++; } END { print "Oldest date: ", oldd, "\nFile:", oldf, "\nTotal compared: ", count}'
+
+EDIT 3: The command below uses modification time (%T) and also prints incremental progress as it finds older and older files, which is useful when you have some incorrect timestamps (like 1970-01-01):
+
+find . -wholename "*" -type f -printf "%TY%Tm%Td %h/%f\n" | awk 'BEGIN {cont=0; oldd=strftime("%Y%m%d"); } { if ($1 < oldd) { oldd=$1; oldf=$2; for(i=3; i<=NF; i++) oldf=oldf " " $i; print oldd " " oldf; }; count++; } END { print "Oldest date: ", oldd, "\nFile:", oldf, "\nTotal compared: ", count}'

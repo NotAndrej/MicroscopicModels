@@ -1,0 +1,117 @@
+Controlling when Windows will Reboot after Windows Updates apply
+You can control the time which you allow Windows to automatically reboot per Windows Update operations without disabling anything or forcefully stopping the Windows Update service.
+
+This method will not prevent any Windows Updates from being downloaded or installed ever so OS security patches will still be applied to the system―you just have it reboot when you're ready.
+
+Please note that rebooting may be required before any newly patched vulnerability becomes effective so you need to understand this and still routinely reboot when patches are applied in a somewhat timely manner to ensure your system stays secure.
+
+I will explain with more detail below but essentially this uses a batch script to dynamically set and change the correlated registry values of the the Active hours settings for Start time and End time based on the run time it's executed while ensuring to increment the values to always be hours ahead.
+
+This is a Native Windows Solution
+Unlike the Windows 10 Reboot Blocker solution that is not Windows native, this is a 100% Windows native solution that does not require any third party software to complete the task which uses registry keys to manage restart behavior as outlined by Microsoft.
+
+Scheduling with Task Scheduler
+Simply schedule a single Batch Script (provided below) with Task Scheduler to run twice a day:
+
+once at 6:05 AM
+
+once as 6:05 PM
+
+Each execution sets the ActiveHoursStart and ActiveHoursEnd times to values making Windows think you're always active and ensures no reboot occurs from Windows Update operations.
+
+The batch logic and the scheduling of this process is simple to scale and adjust should you run into any issue (e.g. you run into issues with Power Saving modes such as Sleep or Hibernate.)
+
+Batch Script
+NOTES: The registry values are set in hexidecimal format. Also note that the logic example below expects the script to be executed at a frame of 6:00:00 AM - 6:59:59 AM or 6:00:00 PM - 6:59:59 PM only. This can be adjusted easily with the IF %HH%==XX portion of the logic though; you can also use this same logic to test this functionality to confirm it works as expected changing the value.
+
+@ECHO ON
+
+SET HH=%TIME: =0%
+SET HH=%HH:~0,2%
+
+IF %HH%==06 SET StartHour=06 & SET EndHour=13
+IF %HH%==18 SET StartHour=12 & SET EndHour=07
+
+CALL :ChangeActiveHours
+REG IMPORT "%DynamicReg%"
+EXIT
+
+:ChangeActiveHours
+SET DynamicReg=%temp%\ChangeActiveHours.reg
+IF EXIST "%DynamicReg%" DEL /Q /F "%DynamicReg%"
+
+ECHO Windows Registry Editor Version 5.00 >>"%DynamicReg%"
+ECHO. >>"%DynamicReg%"
+ECHO [HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings] >>"%DynamicReg%"
+ECHO "ActiveHoursEnd"=dword:000000%EndHour% >>"%DynamicReg%"
+ECHO "ActiveHoursStart"=dword:000000%StartHour% >>"%DynamicReg%"
+ECHO "IsActiveHoursEnabled"=dword:00000001 >>"%DynamicReg%"
+GOTO :EOF
+
+Hex values for decimal 0-255
+
+The Registry
+For some detail on the correlated registry settings this will change, below I'll reference the portions of A closer look at Active Hours in Windows 10 for what this method will affect.
+
+Active Hours
+Active Hours don't change that behavior, but they add a mechanic to
+the Windows 10 operating system that makes sure users are not
+disturbed by reboots during active hours.
+
+Active Hours and the the Registry
+
+Tap on the Windows-key, type regedit.exe, and hit enter.
+
+Confirm the UAC prompt.
+
+Navigate to the following key using the tree hierarchy on the left:
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings
+
+The following options are provided here:
+
+ActiveHoursEnd: defines the end time of the feature.
+
+ActiveHoursStart: defines the start time of the feature.
+
+IsActiveHoursEnabled: if set to 1, the feature is enabled. If set to 0, it is disabled.
+
+If you want to change the starting or end hour of the feature,
+double-click on one of the entries. Switch to a decimal base on the
+prompt that opens, and enter the starting hour using the 24 hour clock
+system.
+
+Please note that you cannot add minutes in the Registry only full
+hours.
+
+source
+
+Confirming
+To confirm this works as excepted you will
+
+press the key one time, and then start typing in Windows Updates until you see the Windows Update Settings options and then click on it
+
+click on the Change active hours option within the *Update settings section
+
+take note of the Start time and the End time values in the Active hours windows and press Cancel and then close entirely out from the Settings screens.
+
+run the batch script now ensuring the values are set in the variables accordingly for the time you run the script to ensure it sets the values for the Start time and End time accordingly and ensure it runs without error (run as admin if needed).
+
+Now do steps 1 - 3 again and confirm the Start time and End time values changed correctly.
+
+Disabling
+When you are ready to allow Windows Updates to reboot the machine per it's update operations, you can do so manually since this method does not stop Windows Updates from being downloaded and installed. If you need to disable this job though, that can be done by disabling the scheduled task that executes it with Task Scheduler.
+
+Further Resources
+
+Registry keys used to manage restart
+
+REG
+
+Task Scheduler
+
+Task Scheduler Scheduled Batch Script not Running Check
+
+Scheduling with Task Scheduler
+
+Hex values for decimal 0-255

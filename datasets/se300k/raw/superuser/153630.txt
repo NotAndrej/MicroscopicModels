@@ -1,0 +1,40 @@
+Running commands in parallel with a limit of simultaneous number of commands
+
+Sequential: for i in {1..1000}; do do_something $i; done - too slow
+
+Parallel: for i in {1..1000}; do do_something $i& done - too much load
+
+How to run commands in parallel, but not more than, for example, 20 instances per moment?
+
+Now usually using hack like for i in {1..1000}; do do_something $i& sleep 5; done, but this is not a good solution.
+
+Update 2:
+Converted the accepted answer into a script: http://vi-server.org/vi/parallel
+
+#!/bin/bash
+
+NUM=$1; shift
+
+if [ -z "$NUM" ]; then
+echo "Usage: parallel <number_of_tasks> command"
+echo " Sets environment variable i from 1 to number_of_tasks"
+echo " Defaults to 20 processes at a time, use like \"MAKEOPTS='-j5' parallel ...\" to override."
+echo "Example: parallel 100 'echo \$i; sleep \`echo \$RANDOM/6553 | bc -l\`'"
+exit 1
+fi
+
+export CMD="$@";
+
+true ${MAKEOPTS:="-j20"}
+
+cat << EOF | make -f - -s $MAKEOPTS
+PHONY=jobs
+jobs=\$(shell echo {1..$NUM})
+
+all: \${jobs}
+
+\${jobs}:
+i=\$@ sh -c "\$\$CMD"
+EOF
+
+Note that you must replace 8 spaces with 2 tabs before "i=" to make it work.

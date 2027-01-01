@@ -1,0 +1,81 @@
+Yes, it is very much possible. The type of system you can boot will depend on how said system works.
+
+Usually, you will find that very simple systems (like DOS or Win98) and very complex systems (like modern Linux distros) are easily bootable over the network.
+
+The way to accomplish this on the two types of systems is very different.
+
+Let's see both ways in more detail. I'm assuming you already have a PXE boot server setup; if you don't, go ahead and do it, it's quite easy.
+
+I'm also assuming a dnsmasq setup on a Linux server with the tftproot in /var/lib/tftpboot, but you should be able to adapt the instructions to any other setup.
+
+For simple systems
+
+For simple systems, you simply load the image (ISO) into RAM, and trick the system into believing it is an actual unit. This is done with a little help from the BIOS and a software module called memdisk.
+
+The system you want to load over the network is freedos:
+
+# /var/lib/tftpboot/pxelinux.cfg/default
+UI vesamenu.c32
+
+PROMPT 0
+TIMEOUT 0
+
+MENU DEFAULT freedos
+
+LABEL freedos
+MENU LABEL FreeDOS
+KERNEL /syslinux/memdisk
+INITRD /freedos.iso iso
+
+That's pretty much it. The first few lines are menu boilerplate;
+the important bits are the last four lines: load memdisk with the given ISO.
+
+For complex systems
+
+Modern systems with fancy stuff like good memory management and proper hardware detection pretty much ignore anything the BIOS has to say.
+
+This renders the memdisk approach used above pretty much useless, because if you loaded the ISO that way, once the kernel was read from the ISO and loaded into memory (this is done by the bootloader in the ISO; bootloaders do pay attention to the BIOS), the ISO data would be gone.
+
+What do you do then? Well, you don't actually load the ISO from the network, but instead tell the system it can access the required files from there.
+
+For Linux systems, extract the ISO contents somewhere in the tftproot and load the kernel and initrd directly, then leaving it up to them to find the root filesystem and mount it.
+
+Here's an example using the amazing System Rescue CD. I actually extracted the whole ISO onto the root of the TFTP server, because it fit right in with my directory structure, so the kernels are in /syslinux.
+
+# /var/lib/tftpboot/pxelinux.cfg/default
+UI vesamenu.c32
+
+PROMPT 0
+TIMEOUT 0
+
+MENU DEFAULT sysrescd64
+
+LABEL sysrescd64
+MENU LABEL 1) SysResCD 4.2.0 (x64)
+KERNEL /syslinux/rescue64
+APPEND setkmap=us nomodeset netboot=nbd://pxe:sysrcd.dat
+INITRD /syslinux/initram.igz
+
+The most important bit here is the APPEND line. See the netboot= at the end? That's how the OS knows where its root filesystem is. The syntax is <protocol>://<server>:<path>.
+
+I had conveniently set a DNS name pxe for my server.
+If you don't have that you would use an IP address for the server.
+
+Also, sysresccd is one of the easiest because it uses a squashfs image for its root filesystem, which can be easily downloaded and loaded to RAM with any method. Here I use nbd; you can also use tftp, nfs and http.
+
+For other distros, like Ubuntu, I think you can only use nfs.
+
+For Windows systems it is a bit more complex to do. The outline is:
+
+Have a Windows 7 install on a shared folder on the server
+
+Have a full Windows PE environment on the server in your TFTP root
+
+Have the client machine load the WinPE over the network
+and press F12 to get a command prompt
+
+Map the shared folder with the Windows 7 install to a drive letter
+
+Start installation from the mapped folder
+
+I have never tried this, and it seems it doesn't work for some people. For NT versions older than Vista I think it's not even possible. For pre-NT Windows (95, 98, ME, etc) you can use the memdisk approach, but booting those is bad for your health :-p

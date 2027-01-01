@@ -1,0 +1,25 @@
+This answer improves upon @slhck's answer, which may fail to work in some situations.
+
+One subtlety in selecting frames by (approximate) timestamp is that the actual timestamp of the frame may not be exactly equal to the desired timestamp. For example, in a video with framerate 23.98 (24000/1001) there is no frame with timestamp 1.0 - the closest frame has a timestamp value of 1.001.
+
+The expression eq(t, specific_timepoint) evaluates to true only if t is exactly equal to specific_timepoint. Therefore it will fail to select a frame in the situation described above. As a workaround, we can select the first frame immediately following the desired timestamp, i.e. the frame whose timestamp value is greater than or equal to the specified timepoint, while the timestamp of its preceding frame was less than the specified timepoint. The selection expression for a single timepoint will be
+
+lt(prev_pts * TB,timepoint) * gte(pts * TB,timepoint)
+
+Note that I deliberately did not use a shorter variant
+
+between(timepoint, prev_pts*TB, pts*TB)
+
+which is equivalent to
+
+lte(prev_pts * TB,timepoint) * gte(pts * TB,timepoint)
+
+as it would select two consecutive frames when the timestamp value of (the first) one of them exactly matches the specified timepoint value.
+
+Example selecting the frames corresponding to or immediately following the timepoints 1.5, 10 and 20:
+
+ffmpeg -i input.mp4 -filter:v \
+"select='lt(prev_pts*TB\,1.5)*gte(pts*TB\,1.5) \
++lt(prev_pts*TB\,10)*gte(pts*TB\,10) \
++lt(prev_pts*TB\,20)*gte(pts*TB\,20)'" \
+-vsync drop images-filename_%03d.png

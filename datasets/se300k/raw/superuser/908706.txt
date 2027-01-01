@@ -1,0 +1,49 @@
+The answer therefore seems to be:
+
+Method 1 is verified to work, but is libx264-specific, and comes at the cost of eliminating the very useful scenecut option in libx264.
+
+Method 3 works as of the FFMPEG version of April 2015, but you should verify your results with with the script included at the bottom of this post, as the FFMPEG documentation is unclear as to the effect of the option. If it works, it is the superior of the two options.
+
+DO NOT USE Method 2, -g appears to be deprecated. It neither appears to work, nor is it explicitly defined in the documentation, nor is found in the help, nor does it appear to be used in the code. Code inspection shows that the -g option is likely meant for MPEG-2 streams (there are even code stanzas referring to PAL and NTSC!).
+
+Also:
+
+Files generated with Method 3 may be slightly larger than Method 1, as
+interstitial I frames (keyframes) are allowed.
+
+You should explicitly set the "-r" flag in both cases, even though Method 3 places an I frame at the next frameslot on or after the time specified. Failure to set the "-r" flag places you at the mercy of the source file, possibly with a variable frame rate. Incompatible DASH transitions may result.
+
+Despite the warnings in the FFMPEG documentation, method 3 is NOT less efficient than others. In fact, tests show that it might be slightly MORE efficient than method 1.
+
+Script for the -force_key_frames option
+
+Here is a short PERL program I used to verify I-frame cadence based on the output of slhck's ffprobe suggestion. It seems to verify that the -force_key_frames method will also work, and has the added benefit of allowing for scenecut frames. I have absolutely no idea how FFMPEG makes this work, or if I just lucked out somehow because my streams happen to be well-conditioned.
+
+In my case, I encoded at 30fps with an expected GOP size of 6 seconds, or 180 frames. I used 180 as the gopsize argument to this program verified an I frame at each multiple of 180, but setting it to 181 (or any other number not a multiple of 180) made it complain.
+
+#!/usr/bin/perl
+use strict;
+my $gopsize = shift(@ARGV);
+my $file = shift(@ARGV);
+print "GOPSIZE = $gopsize\n";
+my $linenum = 0;
+my $expected = 0;
+open my $pipe, "ffprobe -i $file -select_streams v -show_frames -of csv -show_entries frame=pict_type |"
+or die "Blah";
+while (<$pipe>) {
+if ($linenum > $expected) {
+# Won't catch all the misses. But even one is good enough to fail.
+print "Missed IFrame at $expected\n";
+$expected = (int($linenum/$gopsize) + 1)*$gopsize;
+}
+if (m/,I\s*$/) {
+if ($linenum < $expected) {
+# Don't care term, just an extra I frame. Snore.
+#print "Free IFrame at $linenum\n";
+} else {
+#print "IFrame HIT at $expected\n";
+$expected += $gopsize;
+}
+}
+$linenum += 1;
+}

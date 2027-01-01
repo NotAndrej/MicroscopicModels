@@ -1,0 +1,60 @@
+If the parent image contains a line:
+
+ENTRYPOINT ["/entrypoint-parent.sh"]
+
+and you want to add the following to your child image:
+
+ENTRYPOINT ["/entrypoint-child.sh"]
+
+Then the value of ENTRYPOINT in the resulting image is replaced with /entrypoint-child.sh, in other words, there is only a single value for ENTRYPOINT. Docker will only call a single process to start your container, though that process can spawn child processes. There are a couple techniques to extend entrypoints.
+
+Option A: Call your entrypoint, and then run the parent entrypoint at the end, e.g. /entrypoint-child.sh could look like:
+
+#!/bin/sh
+
+echo Running child entrypoint initialization steps here
+# ...
+
+exec /entrypoint-parent.sh "$@"
+
+The exec part is important, it replaces the current shell by the /entrypoint-parent.sh shell or process, which removes issues with signal handling. The result is you run the first bit of initialization in the child entrypoint, and then delegate to the original parent entrypoint. This does require that you keep track of the name of the parent entrypoint, would could change between versions of your base image.
+
+Option B: Run the parent entrypoint in the background. This is less than ideal since you will no longer have error handling on the parent process unless you take some extra steps. At the simplest, this looks like the following in your /entrypoint-child.sh:
+
+#!/bin/sh
+
+# other initialization steps
+
+/entrypoint-parent.sh "$@" &
+
+# potentially wait for parent to be running by polling
+
+# run something new in the foreground, that may depend on parent processes
+exec /child-process.bin
+
+Note, the "$@" notation I keep using is passing through the value of CMD as arguments to the parent entrypoint.
+
+Option C: Switch to a tool like supervisord. I'm not a huge fan of this since it implies running multiple daemons inside your container, and you are usually best to split that into multiple containers. You need to decide what the proper response is when a single child process keeps failing.
+
+Option D: Similar to Options A and B, I often create a directory of entrypoint scripts that can be extended at different levels of the image build. The entrypoint itself is unchanged, I just add new files into a directory that gets called sequentially based on the filename. In my scenarios, these scripts are all run in the foreground, and I exec the CMD at the end. You can see an example of this in my base image repo, in particular the entrypoint.d directory and bin/entrypointd.sh script which includes the section:
+
+# ...
+
+for ep in /etc/entrypoint.d/*; do
+ext="${ep##*.}"
+if [ "${ext}" = "env" -a -f "${ep}" ]; then
+# source files ending in ".env"
+echo "Sourcing: ${ep}"
+set -a && . "${ep}" && set +a
+elif [ "${ext}" = "sh" -a -x "${ep}" ]; then
+# run scripts ending in ".sh"
+echo "Running: ${ep}"
+"${ep}"
+fi
+done
+
+# ...
+
+# run command with exec to pass control
+echo "Running CMD: $@"
+exec "$@"

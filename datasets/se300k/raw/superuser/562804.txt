@@ -1,0 +1,29 @@
+The super simple solution is to add this at the end of the script:
+
+kill -- -$$
+
+Explanation:
+
+$$ gives us the PID of the running shell. So, kill $$ would send a SIGTERM to the shell process. However, if we negate the PID, kill sends a SIGTERM to every process in the process group. We need the -- beforehand so kill knows that -$$ is a process group ID and not a flag.
+
+Note that this relies on the running shell being a process group leader! Otherwise, $$ (the PID) will not match the process group ID, and you end up sending a signal to who knows where (well, probably nowhere as there is unlikely to be a process group with a matching ID if we're not a group leader).
+
+When the shell starts, it creates a new process group[1]. Every forked process becomes a member of that process group, unless they explicitly change their process group via a syscall (setpgid).
+
+The easiest way to guarantee a particular script runs as a process group leader is to launch it using setsid. For example, I have a few of these status scripts which I launch from a parent script:
+
+#!/bin/sh
+wifi_status &
+bat_status &
+
+Written like this, both the wifi and battery scripts run with the same process group as the parent script, and kill -- -$$ doesn't work. The fix is:
+
+#!/bin/sh
+setsid wifi_status &
+setsid bat_status &
+
+I found pstree -p -g useful to visualise process & process group IDs.
+
+Thanks to everyone who contributed and made me dig a little deeper, I learnt stuff! :)
+
+[1] is there other circumstances where the shell creates a process group? eg. on starting a subshell? i don't know...

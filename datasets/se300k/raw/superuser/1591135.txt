@@ -1,0 +1,75 @@
+tl;dr
+This might be a bug. When nginx starts it creates log files in ngx_init_cycle() which does not seem to call chown() on the log files. However, when you instruct nginx to reopen the files (nginx -s reopen), it'll do that through ngx_reopen_files(), which does call chown().
+
+Furtheremore, nginx never uses group specified in user <user> [group] directive.
+
+Investigation
+First, version:
+
+root@69ef55b3f57d:/# nginx -v
+nginx version: openresty/1.13.6.
+
+I use user www-data; directive in our /etc/nginx/nginx.conf. www-data has UID 33. All of my log files have '.log' suffix.
+
+First, let's remove the log files so that nginx has to create them:
+
+rm /var/log/nginx/*.log
+
+Then, start nginx and record with strace what it does. -k records call stack.
+
+root@69ef55b3f57d:/# strace -o /out.log -k -e trace=%file /usr/local/openresty/bin/openresty -g 'daemon off;'
+
+Note that nginx will keep running here until we kill it, so switch to another terminal window.
+
+Confirm that logs have been created and are owned by root:root:
+
+ls -l /var/log/nginx/*.log
+....
+-rw-r--r-- 1 root root 0 Oct 6 09:02 /var/log/nginx/access.log
+....
+
+Remove the old files so that nginx will have to create them again, and ask nginx to reopen log files:
+
+rm /var/log/nginx/*.log
+nginx -s reopen
+
+Check that the files are owned by www-data:root:
+
+ls -l /var/log/*.log
+...
+rw-r--r-- 1 www-data root 0 Oct 6 09:03 /var/log/nginx/access.log
+...
+
+We can now kill nginx, in the original terminal just hit CTRL+C (or use kill)
+
+Now, let's see what strace recorded:
+root@69ef55b3f57d:/# grep -A5 -n /var/log/nginx/access /out.log
+1162:openat(AT_FDCWD, "/var/log/nginx/access.log", O_WRONLY|O_CREAT|O_APPEND, 0644) = 5
+1163- > /lib/x86_64-linux-gnu/libpthread-2.27.so(open64+0x4b) [0x11d2b]
+1164- > /usr/local/openresty/nginx/sbin/nginx(ngx_init_cycle+0x982) [0xc7132]
+1165- > /usr/local/openresty/nginx/sbin/nginx(main+0x891) [0xb4061]
+1166- > /lib/x86_64-linux-gnu/libc-2.27.so(__libc_start_main+0xe7) [0x21b97]
+1167- > /usr/local/openresty/nginx/sbin/nginx(_start+0x2a) [0xb443a]
+--
+1226:openat(AT_FDCWD, "/var/log/nginx/access.log", O_WRONLY|O_CREAT|O_APPEND, 0644) = 4
+1227- > /lib/x86_64-linux-gnu/libpthread-2.27.so(open64+0x4b) [0x11d2b]
+1228- > /usr/local/openresty/nginx/sbin/nginx(ngx_reopen_files+0x91) [0xc7db1]
+1229- > /usr/local/openresty/nginx/sbin/nginx(ngx_master_process_cycle+0x410) [0xdca80]
+1230- > /usr/local/openresty/nginx/sbin/nginx(main+0xa75) [0xb4245]
+1231- > /lib/x86_64-linux-gnu/libc-2.27.so(__libc_start_main+0xe7) [0x21b97]
+--
+1233:stat("/var/log/nginx/access.log", {st_mode=S_IFREG|0644, st_size=0, ...}) = 0
+1234- > /lib/x86_64-linux-gnu/libc-2.27.so(__xstat64+0x15) [0x10f775]
+1235- > /usr/local/openresty/nginx/sbin/nginx(ngx_reopen_files+0xb7) [0xc7dd7]
+1236- > /usr/local/openresty/nginx/sbin/nginx(ngx_master_process_cycle+0x410) [0xdca80]
+1237- > /usr/local/openresty/nginx/sbin/nginx(main+0xa75) [0xb4245]
+1238- > /lib/x86_64-linux-gnu/libc-2.27.so(__libc_start_main+0xe7) [0x21b97]
+--
+1240:chown("/var/log/nginx/access.log", 33, -1) = 0
+1241- > /lib/x86_64-linux-gnu/libc-2.27.so(chown+0x7) [0x1113e7]
+1242- > /usr/local/openresty/nginx/sbin/nginx(ngx_reopen_files+0xd8) [0xc7df8]
+1243- > /usr/local/openresty/nginx/sbin/nginx(ngx_master_process_cycle+0x410) [0xdca80]
+1244- > /usr/local/openresty/nginx/sbin/nginx(main+0xa75) [0xb4245]
+1245- > /lib/x86_64-linux-gnu/libc-2.27.so(__libc_start_main+0xe7) [0x21b97]
+
+As you can see chown() is called only when reopening log files, in ngx_reopen_files()

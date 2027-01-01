@@ -1,0 +1,36 @@
+In addition to @neu242's important point about octal notation, and observation that IP addresses can be shortened, the other critical piece is knowing how shortened IP addresses are interpreted.
+
+One might naively guess that if some of the four numbers are missing, the parser would add zero-filled bytes onto the end (or the beginning) of the sequence of bytes. But this doesn't match the behavior the OP reported: 192.168.072 was parsed as 192.168.0.58, not as 192.168.58.0, nor 0.192.168.58.
+
+Apparently Windows and Linux ping (the version you tried and the ones I tried) use something equivalent to inet_aton() to parse the IP address argument. The man page for inet_aton() says:
+
+The address supplied in cp can have one of the following forms:
+
+a.b.c.d Each of the four numeric parts specifies a byte of the address; the
+bytes are assigned in left-to-right order to produce the binary
+address.
+
+a.b.c Parts a and b specify the first two bytes of the binary address.
+Part c is interpreted as a 16-bit value that defines the rightmost
+two bytes of the binary address. This notation is suitable for
+specifying (outmoded) Class B network addresses.
+
+a.b Part a specifies the first byte of the binary address. Part b is
+interpreted as a 24-bit value that defines the rightmost three bytes
+of the binary address. This notation is suitable for specifying
+(outmoded) Class C network addresses.
+
+a The value a is interpreted as a 32-bit value that is stored directly
+into the binary address without any byte rearrangement.
+
+So there you have it... 192.168.072 fits the a.b.c pattern, so the 072 (after parsing as an octal number) was interpreted as a 16-bit value that defines the rightmost 2 bytes of the binary address, equivalent to 0.58.
+
+The above rules are equivalent to saying that if any of the four numbers are missing, the needed zero-filled bytes are added immediately before the last number given... not at the end nor at the beginning of the string of bytes. (Expressing it this way works if the last number given is less than 256.)
+
+Note that newer versions of ping may not allow this kind of shorthand, nor the octal interpretation. The 2010 source code for iputils (including ping) that I found uses inet_pton() rather than inet_aton() to parse the IP address argument. The man page for inet_pton() says:
+
+Unlike inet_aton(3) and inet_addr(3), inet_pton() supports IPv6 addresses. On
+the other hand, inet_pton() only accepts IPv4 addresses in dotted-decimal notation,
+whereas inet_aton(3) and inet_addr(3) allow the more general
+numbers-and-dots notation (hexadecimal and octal number formats, and
+formats that don't require all four bytes to be explicitly written).

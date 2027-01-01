@@ -1,0 +1,35 @@
+Configuring a system to persist deleted files
+
+I'm building a new system with Linux installed for a specific purpose that involving a third party to interact with it. Apart from applying necessary firewall rules to isolate the machine from the intranet while still allowing access from/to the internet, I also need all the files on this system to persist (i.e I am able to retrieve them later) even when issuing rm, possibly as root, or other means (a program makes a systemcall to delete it). I don't want just the log of filesystem operations (which can be retrieved via tools like auditd and Tripwire I believe), I also need the files' contents. I have thought about several ways to achieve this:
+
+aliasing rm to mv some-where-else, or
+
+modifying the rm binary. While these two methods can work to some degree, it would miss if a program is trying to delete the files, because now the rm binary does not get called.
+
+hooking the write and remove function in the kernel so that calls to write will write simultaneously to two locations and remove will only remove the "visible" copy. I think this is another feasible approach and not sure if it would cause any havoc. This involve writing a small kernel module. While I don't have much expertise in this, I can and will build one if there's source.
+
+giving the users fakeroot. This likely won't work because they insist on having root access to install programs and modifying the systemwide configuration (e.g those in /etc and swap). They will know it the second they try to touch these files.
+
+keep a mirror of the directory somewhere else i.e mirroring on the logical level. To the best of my knowledge, it can be done with tools like rclone. However, this could only work when the original process that's creating the file is done with it. I would assume that if a very large zip file is copied somewhere else into the system, only to extract a tiny text file out of it and then the zip file gets deleted, then it would be missed.
+
+choose a filesystem that supports this level of operation or modify the filesystem configuration. Because I haven't yet created the system, I can make the decision of what filesystem to use. I always go with ext4 for normal installations, but I don't have any experience or know any configuration to modify regarding this scenario. I have spent sometime with squashfs and overlayfs before, and it does have a feature that I desire. When the original file is deleted, overlayfs only hides the file. If the overlayfs partition is deleted, the original file reaapears. However, I also want the content of new files before they are deleted.
+
+actively monitor and creating references (softlinking?) to files so that rm the file will not make it dangled and subject to reclaim. In theory, I think this is pretty good, but I don't know if such a tool exists.
+
+create a software RAID 1, but somehow disable delete function on one volume. I don't think this is possible given that RAID 1 operates on lower level than logical filesystems. However, I can afford to create more volumes if required.
+
+Close off the system in question to a VM, and make snapshots of its disk. Giving the third party a VM is acceptable. But then, the VM is still lower level to the logical filesystem stored inside. I don't think there's a way for the host to know what exact filesystem operation is being carried out inside. Snapshotting by interval would be a bad idea, because it would take up a lot of storage and also miss files created and deleted in between the snapshot window.
+
+Please correct me if there's something wrong in my understanding. Any insights would be much appreciated!
+
+EDIT: I want to clarify that from the user's perspective:
+
+I need rm to succeed, and binaries that might make systemcalls to delete the file like remove function to return 0.
+
+ls does not show the file anymore after it has been "deleted".
+
+However, I still want to be able to access the file after that. It could be stored somewhere else.
+
+The original directory and filename should be kept if possible, the filename can be changed in arbitrary fashion in the event that an old file was deleted, and a new file of same name is written.
+
+I could add more volumes to the system to accomplish this goal if needed.

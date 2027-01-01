@@ -1,0 +1,64 @@
+The quickest way, if you only need a single pass and just want to replace everything with zeros, is:
+
+cat /dev/zero > zero.file
+sync
+rm zero.file
+
+(run from a directory on the filesystem you want to wipe)
+
+(the sync command is a paranoia measure that ensures all data is written to disk - an intelligent cache manager might work out that it can cancel writes for any pending blocks when the file is unlinked)
+
+There will be a time during this operation when there will be no free space at all on the filesystem, which can be tens of seconds if the resulting file is large and fragmented so takes a while to delete. To reduce the time when freespace is completely zero:
+
+dd if=/dev/zero of=zero.small.file bs=1024 count=102400
+cat /dev/zero > zero.file
+sync
+rm zero.small.file
+rm zero.file
+
+This should be enough to stop someone reading the old file contents without an expensive forensic operation. For a slightly more secure, but slower, variant replace /dev/zero with /dev/urandom. For more paranoia run multiple steps with /dev/urandom, though if you need that much effort the shred utility from the coreutils package is the way to go:
+
+dd if=/dev/zero of=zero.small.file bs=1024 count=102400
+shred -z zero.small.file
+cat /dev/zero > zero.file
+sync
+rm zero.small.file
+shred -z zero.file
+sync
+rm zero.file
+
+Note that in the above the small file is shredded before creating the larger, so it can be removed as soon as the larger is complete instead of having to wait for it to be shredded leaving the filesystem with zero free space for the time that takes. The shred process with take a long time over a large file and unless you are trying to hide something from the NSA isn't really necessary IMO.
+
+All of the above should work on any filesystem.
+
+File Size Limits:
+
+As DanMoulding points out in a comment below, this may have problems with file size limis on some filesystems.
+
+For FAT32 it would definitely be a concern due to the 2GiB file limit: most volumes are larger than this these days (8TiB is the volume size limit IIRC). You can work around this by piping the large cat /dev/zero output output through split to generate multiple smaller files and adjust the shred and delete stages accordingly.
+
+With ext2/3/4 it is less of a concern: with the default/common 4K block the file size limit is 2TiB so you'd have to have a huge volume for this to be an issue (the maximum volume size under these conditions is 16TiB).
+
+With the (still experimental) btrfs both the maximum file and volume sizes are a massive 16EiB.
+
+Under NTFS the max file length is larger than max volume length in some cases even.
+
+Starting points for more info:
+
+http://en.wikipedia.org/wiki/Ext3#Size_limits
+
+http://en.wikipedia.org/wiki/Btrfs
+
+http://en.wikipedia.org/wiki/Ntfs#Scalability
+
+Virtual Devices
+
+As mentioned in the comments recently, there are extra considerations for virtual devices:
+
+For sparsely allocated virtual disks other methods such as those used by zerofree will be faster (though unlike cat and dd this is not a standard tool that you can rely on being available in pretty much any unix-a-like OS).
+
+Be aware that zeroing a block on a sparse virtual device may not wipe the block on the underlying physical device, in fact I would go as far to say that it is unlikely to - the virtual disk manager will just make the block as no longer used so it can be allocated to something else later.
+
+Even for fixed size virtual devices, you may have no control of where the device lives physically so it could be moved around its current location or onto a new set of physical disks at any time and the most you can wipe is the current location, not any previous locations the block may have resided in the past.
+
+For the above problems on virtual devices: unless you control the host(s) and can do a secure wipe of their unallocated space afterward wiping the disks in the VM or moving the virtual device around, there is nothing you can do about this after the fact. The only recourse is to use full disk encryption from the start so nothing unencrypted is every written to the physical media in the first place. There may still be call for a free-space wipe within the VM of course. Note also that FDE can make sparse virtual devices much less useful as the virtualisation layer can't really see which blocks are unused. If the OS's filesystem layer sends trim commands to the virtual device (as if it is an SSD), and the virtual controller interprets these, then that may solve this, but I don't know of any circumstances where this actually happens and a wider discussion of that is a matter for elsewhere (we are already getting close to being off topic for the original question, so if this has piqued your interest some experimentation and/or follow-up questions may be in order).

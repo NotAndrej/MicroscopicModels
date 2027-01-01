@@ -1,0 +1,39 @@
+Why do VirtualBox guest kernels run in ring 1 instead of ring 3?
+
+When VirtualBox runs on an x86 platform, according to the documentation:
+
+When hardware virtualization (i.e. VT-x or AMD-V) is enabled , the hypervisor (i.e. VirtualBox itself) runs in VMX root mode (aka ring -1), and virtual machines run in VMX non-root mode (aka ring 0). This is also how other hypervisors work.
+
+On the other hand, when hardware virtualization is unavailable, software virtualization is used instead and guest kernels run in ring 1. From section 10.6 of the link above:
+
+Guest ring 3 code is run unmodified, at full speed, as much as possible...
+
+For guest code in ring 0, Oracle VM VirtualBox employs a clever trick. It actually reconfigures the guest so that its ring-0 code is
+run in ring 1 instead, which is normally not used in x86 operating
+systems). As a result, when guest ring-0 code, actually running n ring 1, such as a guest device driver attempts to write to an I/O register or execute a privileged instruction, the Oracle VM VirtualBox hypervisor in the "real" ring 0 can take over.
+
+...
+
+Running ring 0 code in ring 1 causes a lot of additional instruction faults, as ring 1 is not allowed to execute any privileged
+instructions, of which guest's ring-0 contains plenty. With each of
+these faults, the VMM must step in and emulate the code to achieve the
+desired behavior. While this works, emulating thousands of these
+faults is very expensive and severely hurts the performance of the
+virtualized guest.
+
+This is interesting as it is the only application of ring 1 that I have come across.
+
+Per the above quoted sections, even though the guest kernels run in ring 1, when a guest device driver attempts to write to an I/O register or execute a privileged instruction, the VirtualBox hypervisor (ring 0) needs to take over. So it appears as though the performance penalties incurred due to software virtualization would be the same whether the guest kernels are running in ring 1 vs ring 3.
+
+I did come across this SO post that says:
+
+Rings 1 and 2 are in a way, "mostly" privileged. They can access
+supervisor pages, but if they attempt to use a privileged instruction,
+they still GPF like ring 3 would. So it is not a bad place for drivers
+as Intel planned...
+
+Questions
+
+How does running guest kernels in ring 1 instead of ring 3 improve performance.
+
+What are the security implications of running guest kernels in ring 1 (and therefore giving guest kernels "access to supervisor pages")?

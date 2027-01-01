@@ -1,0 +1,44 @@
+Let me expand on @00prometheus answer (which is the best one).
+
+Maybe you should use a timeout instead of waiting indefinitely.
+
+The bash function below will block until the given search term appears or a given timeout is reached.
+
+The exit status will be 0 if the string is found within the timeout.
+
+wait_str() {
+local file="$1"; shift
+local search_term="$1"; shift
+local wait_time="${1:-5m}"; shift # 5 minutes as default timeout
+
+(timeout $wait_time tail -F -n0 "$file" &) | grep -q "$search_term" && return 0
+
+echo "Timeout of $wait_time reached. Unable to find '$search_term' in '$file'"
+return 1
+}
+
+Perhaps the log file doesn't exist yet just after launching your server. In that case, you should wait for it to appear before searching for the string:
+
+wait_server() {
+echo "Waiting for server..."
+local server_log="$1"; shift
+local wait_time="$1"; shift
+
+wait_file "$server_log" 10 || { echo "Server log file missing: '$server_log'"; return 1; }
+
+wait_str "$server_log" "Server Started" "$wait_time"
+}
+
+wait_file() {
+local file="$1"; shift
+local wait_seconds="${1:-10}"; shift # 10 seconds as default timeout
+
+until test $((wait_seconds--)) -eq 0 -o -f "$file" ; do sleep 1; done
+
+((++wait_seconds))
+}
+
+Here's how you can use it:
+
+wait_server "/var/log/server.log" 5m && \
+echo -e "\n-------------------------- Server READY --------------------------\n"

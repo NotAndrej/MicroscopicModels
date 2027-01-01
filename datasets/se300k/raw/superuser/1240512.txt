@@ -1,0 +1,29 @@
+Here's an approach which allows masquerading the host CPU precisely as a specific CPU rather than try to second-guess the necessary settings. You'll need access to a machine running VirtualBox on that host CPU so you can dump its cpuid registers (it's probably best to choose an architecture which is reasonably similar to that of your actual CPU as model). If you don't have one to hand, you can ask around (I've had success on Reddit for example).
+
+Create a "model" file from the CPU you'd like to emulate:
+
+vboxmanage list hostcpuids > i7_6600U
+
+On the target host, ensure the VM you want to modify isn't running; you may want to take a backup just in case.
+
+Run the following script to load the model file (i7_6600U here) into the definition of your VBox VM (my_vm_name here):
+
+#!/bin/bash
+vm=my_vm_name
+model_file=i7_6600U
+
+egrep -e '^[[:digit:]abcdef]{8} ' $model_file |
+while read -r line; do
+leaf="0x`echo $line | cut -f1 -d' '`"
+# VBox doesn't like applying leaves between the below boundaries so skip those:
+if [[ $leaf -lt 0x0b || $leaf -gt 0x17 ]]; then
+echo "Applying: $line"
+vboxmanage modifyvm $vm --cpuidset $line
+fi
+done
+
+That's it, you can now run your VM and enjoy the masqueraded CPU (note: you only need to run the above script once).
+
+If you ever need to rollback the CPU masquerade, you can use vboxmanage modifyvm $vm --cpuidremove $leaf for each of the leaves in the above loop (man vboxmanage is your friend).
+
+This has been working flawlessly for a couple of months for me, masquerading a Kaby Lake CPU (i7_7500U) as a Skylake one (i7_6600U) on an Ubuntu 17.04 host running VBox 5.1.22. The approach should work on any host OS, provided you can create an equivalent of the little bash script above for that OS.

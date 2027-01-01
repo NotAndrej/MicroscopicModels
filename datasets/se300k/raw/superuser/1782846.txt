@@ -1,0 +1,82 @@
+The case of exFAT.
+
+Given that exFAT has a public, and easily accessible specification, it was the easiest example to tackle.
+
+Using the DMDE tool suggested by Joep van Steen, we can examine the exact structure of the filesystem on disk.
+
+Disks are divided in sectors in hardware^. That is the fundamental unit of data.
+
+There are several types of metadata and effects that dictate the exact amount of usable data.
+
+Partitioning: The partitioning scheme and the partition boundaries themselves carve up disks in usable sections according to some very simple rules. 2 of the most popular schemes are: MBR and GPT. I have not looked into MBR in detail.
+
+GPT (GUID Partition Table) overhead has a static size. It puts one partition table spanning 34 sectors at the start of the disk and a backup table spanning 33 sectors at the end.
+
+The first partition is not obligated to start right after the partition (i.e. LBA34). Its starting (and ending) sector is set by the partition entry (one of those little boxes in LBA2 in the diagram above). Leaving gaps may be done for alignment purposes^^.
+
+File system structure: At the start of a partition begin file-system related structures and metadata. The first sector is the filesystem's boot sector (this has nothing to do with booting your machine). It defines what type of filesystem it is and its layout. Different types of filesystems put different types of data in there, according to their needs and design. Here is the boot sector of my flash drive:
+
+exFAT is a FAT-based filesystem, so for example it say how long the FAT table is, and where it is located.
+
+It also says where the cluster heap is located. The cluster heap is all the space the user can put snowboarding videos and cat pictures in.
+
+File system metadata: So far we have measured data and location in sectors. The filesystem is a structure used to manage those sectors in an easy and consistent way. It creates its own units of data, according to its design, that it manages based on its internal mechanisms. (This is an example of adding a layer of abstraction.) Those units of data are called clusters. Each cluster can be one or more contiguous sectors. They only make sense within the scope of the filesystem. The boot sector above says how big they are (as a power of 2), where this cluster heap begins, and how many of them we have.
+
+The first 2 clusters in an exFAT fs are always empty.
+
+Additionally exFAT maintains a cluster allocation bitmap ($BITMAP). Each bit in the bitmap specifies whether the corresponding cluster is free.
+
+An Up-case table (exFAT is a case-insensitive fs, and table helps it implement that). It has a fixed size.
+
+Leftover space: We chop up the space on the drive, and the space in a partition in little bits. But sometimes the space doesn't neatly align with all the little pieces. Like when you tile your bathroom, and start with whole tiles, but at the end, you can't put a whole piece, so you have to cut it partially.
+
+Except in our case, we can't cut it, so a little bit (any small amount of space that can't fit a whole cluster) is left unused. The larger the cluster size the more space can potentially go unused.
+
+Complete answer
+All of the above form the necessary and sufficient explanation of the question for exFAT.
+
+Broadly the above apply to all filesystems, but the details may be different (for example another file system might not leave the first 2 clusters empty like exFAT).
+
+I have created a spreadsheet to demonstrate these relationships:
+
+Cluster size vs usable space in exFAT
+
+Observations:
+
+The numbers line up perfectly^^^ with the reported capacities of the drive.
+
+It does not matter what kind of files you put in the filesystem in terms of metadata efficiency. (For exFAT anyway, and other static metadata filesystems like ext4.)
+
+File size still matters, because of the tiling problem (see 4 above). Statistically, on average you will waste
+
+(number of files) * (half cluster size)
+
+of space
+
+Some advanced file systems like btrfs are capable of using up this slack space.
+
+This is called Block Suballocation.
+
+Also, some filesystems can store small files "inline" - along with the metadata block, instead of allocating clusters for it. (NTFS, btrfs, ext4)
+
+Depending on the size of a particular drive/partition, there will be a sweet-spot for metadata efficiency (the bolded column in the spreadsheet). Seek the lowest number.
+
+You may look to the formulas in each cell to find how each value is calculated.
+
+There are many additional comments in the sheet
+
+There are 2 hardcoded parameters (discovered by looking at the formatted results afterwards, rather than calculated from prior data): FAT length and Cluster heap offset.
+
+I don't know what algorithms are used to calculate those. I tried looking through Rufus' source code for the answer, but it just calls into a native function (fmifs.dll::FormatEx) to perform the actual operation.
+
+There is clearly a pattern to the FAT len values. See the end columns, and also note the same values cropping up in the min FAT len column. However I do not have the math chops to deduce it. I welcome help.
+
+Edit: Bonus optimization time. There is a point at which the wasted space of a high cluster size becomes greater than savings from metadata. This depends on the number of files on the filesystem. I've added a new column at the end to demonstrate this relationship.
+
+N.B. I welcome contributions to the spreadsheet. If you wish to contribute, request access and ye shall be granted.
+
+^ There are abstraction layers here like Advanced Format, and NAND page sizes that we will not get into here. These abstractions are imposed by the devices themselves and are (mostly) transparent to the OS.
+
+^^ OSes may break the abstraction when formatting to avoid alignment issues. See Advanced Format.
+
+^^^ Except for 1 cluster = 1 sector, the reasons for which I have not explored in detail.

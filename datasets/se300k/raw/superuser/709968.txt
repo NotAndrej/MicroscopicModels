@@ -1,0 +1,48 @@
+You can certainly use several VPNs simultaneously. The major issue in arranging this is making sure the routing table is correct, because all VPNs will try to alter it without assuming there are more VPNs doing the same thing.
+
+Your scenario is very simple, because you are basically using VPNs to access remote LANs, not to redirect all of your traffic. The last configuration would have required a more complex set up, but in your case we can get away with much less work.
+
+A precondition for this to work is that all subnets are different: your home's, and your two workplaces'.
+
+Supposing you have arranged this already, then you must make sure that your client configuration file for OpenVPN does not contain the following statement
+
+redirect-gateway def1
+
+and that the server configuration file does not contain the following statement:
+
+push "redirect-gateway def1 bypass-dhcp"
+
+Since you are only interested in working with two VPNs, this already solves your problem, because, even if the other VPN grabs the default route, there will be a single default route in your routing table, and you are done.
+
+However, Cisco VPN does not, by default, grab the default route. So you should be ok. To check, make sure that the output of route -n contains a couple of lines like the following,
+
+Destination Gateway Genmask Flags Metric Ref Use Iface
+0.0.0.0 192.168.73.1 0.0.0.0 UG 0 0 0 eth0
+
+where 192.168.73.1 is your home default router (change as needed, if your router is not 192.168.73.1).
+
+This problem would have been a whole lot more fun if you had wanted to redirect all traffic through both VPNs simultaneously (yes, it can be done).
+
+Edit:
+
+You may also surely use OpenVPN on different network interfaces, if you care to. As an example, you may bring up a virtual interface based on your ethernet card as follows,
+
+ip link add link eth0 mac0 address 56:61:4f:7c:77:db type macvlan
+ip link set mac0 up
+dhclient mac0
+
+and now check the IP address of the virtual interface mac0 with
+
+ip addr show
+
+Then, in your openvpn client config file, you may introduce the statement
+
+local IP_address_of_mac0
+
+and when you connect to your OpenVPN server, the connection will have bound only to the interface mac0. Then, to access the remote LAN, you need to remember to bind all applications to the same interface mac0, and to its IP address. For instance, to access a pc via ssh this way, you will have to say:
+
+ssh -b IP_address_of_mac0 user@remote_LAN_pc
+
+and so on. For ping, you should use
+
+ping -i IP_address_of_mac0 remote_LAN_pc
