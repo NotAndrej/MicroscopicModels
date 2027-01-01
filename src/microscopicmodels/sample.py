@@ -54,27 +54,39 @@ def generate(
     top_p: float = 0.9,
     top_k: int | None = None,
     seed: int = 1337,
+    sliding_window: bool = True,
 ) -> bytes:
     cfg = model.cfg
     tokens = list(prompt) if prompt else [0]
     if len(tokens) > cfg.max_seq_len:
         tokens = tokens[-cfg.max_seq_len :]
     gen = torch.Generator().manual_seed(int(seed))
-    past_kv = [(None, None)] * cfg.n_layers
+    generated = 0
+    prompt_keep = max(1, cfg.max_seq_len // 2)
 
     with torch.inference_mode():
-        x = torch.tensor([tokens], dtype=torch.long)
-        logits, _, past_kv = model(x, past_kv=past_kv)
-        next_logits = logits[:, -1, :]
-        for _ in range(max_new_tokens):
-            if len(tokens) >= cfg.max_seq_len:
+        while generated < max_new_tokens:
+            if sliding_window and len(tokens) > prompt_keep:
+                ctx = tokens[-prompt_keep:]
+            else:
+                ctx = tokens
+            if len(ctx) >= cfg.max_seq_len:
                 break
-            nxt = _next_token(next_logits, temperature, top_p, top_k, gen)
-            tokens.append(int(nxt[0, 0]))
-            if len(tokens) >= cfg.max_seq_len:
-                break
-            logits, _, past_kv = model(nxt, past_kv=past_kv)
+            past_kv = [(None, None)] * cfg.n_layers
+            x = torch.tensor([ctx], dtype=torch.long)
+            logits, _, past_kv = model(x, past_kv=past_kv)
             next_logits = logits[:, -1, :]
+            chunk = min(cfg.max_seq_len - len(ctx), max_new_tokens - generated)
+            for i in range(chunk):
+                nxt = _next_token(next_logits, temperature, top_p, top_k, gen)
+                tokens.append(int(nxt[0, 0]))
+                generated += 1
+                if generated >= max_new_tokens or i == chunk - 1:
+                    break
+                logits, _, past_kv = model(nxt, past_kv=past_kv)
+                next_logits = logits[:, -1, :]
+            if not sliding_window:
+                break
     return bytes(tokens)
 
 

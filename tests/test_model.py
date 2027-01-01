@@ -65,4 +65,20 @@ def test_generate_is_deterministic() -> None:
     b = generate(model, b"Once", max_new_tokens=8, temperature=0.8, seed=123)
     assert a == b
     assert a.startswith(b"Once")
-    assert len(a) <= len(b"Once") + 8
+    assert len(a) == len(b"Once") + 8
+
+
+def test_generate_sliding_window_exceeds_context() -> None:
+    torch.manual_seed(0)
+    cfg = small_cfg()
+    cfg.max_seq_len = 16
+    model = TinyLM(cfg).eval()
+    a = generate(model, b"Once", max_new_tokens=30, temperature=0.8, seed=123)
+    b = generate(model, b"Once", max_new_tokens=30, temperature=0.8, seed=123)
+    assert a == b
+    assert a.startswith(b"Once")
+    assert len(a) == len(b"Once") + 30
+    fixed = generate(
+        model, b"Once", max_new_tokens=30, temperature=0.8, seed=123, sliding_window=False
+    )
+    assert len(fixed) <= cfg.max_seq_len
