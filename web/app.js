@@ -1,17 +1,20 @@
 const MODELS = {
   cve: { id: 'cve300k', label: 'CVE' },
   license: { id: 'licenses300k', label: 'License' },
+  se: { id: 'se300k', label: 'Super User' },
 };
 
 const DEFAULT_TEMPERATURE = 0.8;
 
 const els = {
-  form: document.getElementById('controls'),
   type: document.getElementById('type'),
   temperature: document.getElementById('temperature'),
-  temperatureValue: document.getElementById('temperature-value'),
+  seed: document.getElementById('seed'),
   generate: document.getElementById('generate'),
   generateLabel: document.getElementById('generate-label'),
+  download: document.getElementById('download'),
+  sidebar: document.getElementById('sidebar'),
+  sidebarToggle: document.getElementById('sidebar-toggle'),
   status: document.getElementById('status'),
   statusText: document.getElementById('status-text'),
   welcome: document.getElementById('welcome'),
@@ -70,16 +73,32 @@ function preloadCurrent() {
   send('preload', { modelId: model.id }).catch(() => {});
 }
 
+function setSidebar(open) {
+  els.sidebar.hidden = !open;
+  els.sidebarToggle.setAttribute('aria-expanded', String(open));
+}
+
 function readTemperature() {
   let value = Number.parseFloat(els.temperature.value);
   if (!Number.isFinite(value)) value = DEFAULT_TEMPERATURE;
-  value = Math.min(2, Math.max(0.1, Math.round(value * 100) / 100));
+  value = Math.min(2, Math.max(0, Math.round(value * 100) / 100));
   els.temperature.value = String(value);
-  els.temperatureValue.textContent = value.toFixed(2);
+  return value;
+}
+
+function readSeed() {
+  const raw = els.seed.value.trim();
+  if (!raw) return randomSeed();
+  if (!/^\d+$/.test(raw)) throw new Error('Seed must be a whole number between 0 and 4,294,967,295.');
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value > 0xffffffff) {
+    throw new Error('Seed must be a whole number between 0 and 4,294,967,295.');
+  }
   return value;
 }
 
 function showLoading(model, seed) {
+  currentText = '';
   els.welcome.hidden = true;
   els.result.hidden = false;
   els.resultInfo.textContent = `${model.id} · seed ${seed}`;
@@ -99,7 +118,10 @@ function showResult(model, seed, res) {
 }
 
 function showError(model, seed, message) {
-  els.resultInfo.textContent = `${model.id} · seed ${seed} · error`;
+  currentText = '';
+  els.welcome.hidden = true;
+  els.result.hidden = false;
+  els.resultInfo.textContent = seed === null ? `${model.id} · seed error` : `${model.id} · seed ${seed} · error`;
   els.copy.hidden = true;
   els.resultText.className = 'result-text error';
   els.resultText.textContent = message || 'Generation failed.';
@@ -112,6 +134,7 @@ function setBusy(value) {
   els.generate.setAttribute('aria-busy', value ? 'true' : 'false');
   els.type.disabled = value;
   els.temperature.disabled = value;
+  els.seed.disabled = value;
 }
 
 async function copyText(text) {
@@ -130,13 +153,30 @@ async function copyText(text) {
   if (!ok) throw new Error('copy failed');
 }
 
+function downloadModel() {
+  const model = MODELS[els.type.value];
+  if (!model) return;
+  const link = document.createElement('a');
+  link.href = `models/${model.id}/model.bin`;
+  link.download = `${model.id}-model.bin`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
 async function onSubmit(event) {
   event.preventDefault();
   if (busy || !ready) return;
   const model = MODELS[els.type.value];
   if (!model) return;
   const temperature = readTemperature();
-  const seed = randomSeed();
+  let seed;
+  try {
+    seed = readSeed();
+  } catch (err) {
+    showError(model, null, err.message);
+    return;
+  }
   setBusy(true);
   showLoading(model, seed);
   try {
@@ -187,9 +227,14 @@ function init() {
     });
 }
 
-els.form.addEventListener('submit', onSubmit);
+els.generate.addEventListener('click', onSubmit);
 els.type.addEventListener('change', preloadCurrent);
-els.temperature.addEventListener('input', readTemperature);
+els.temperature.addEventListener('blur', readTemperature);
+els.sidebarToggle.addEventListener('click', () => setSidebar(els.sidebar.hidden));
+els.download.addEventListener('click', downloadModel);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !els.sidebar.hidden) setSidebar(false);
+});
 els.copy.addEventListener('click', async () => {
   try {
     await copyText(currentText);
@@ -202,5 +247,4 @@ els.copy.addEventListener('click', async () => {
   }, 1400);
 });
 
-readTemperature();
 init();
