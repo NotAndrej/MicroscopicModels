@@ -119,7 +119,7 @@ function showError(message) {
 
 function setBusy(value) {
   busy = value;
-  els.generate.disabled = value || !ready;
+  els.generate.disabled = value;
   els.generateLabel.textContent = value ? 'Generating…' : 'Generate';
   els.generate.setAttribute('aria-busy', value ? 'true' : 'false');
   els.type.disabled = value;
@@ -155,7 +155,7 @@ function downloadModel() {
 }
 
 async function onGenerate() {
-  if (busy || !ready) return;
+  if (busy || !worker) return;
   const model = MODELS[els.type.value];
   if (!model) return;
   const temperature = readTemperature();
@@ -166,6 +166,7 @@ async function onGenerate() {
     showError(err.message);
     return;
   }
+  if (!els.sidebar.hidden) setSidebar(false);
   setBusy(true);
   showLoading();
   try {
@@ -216,6 +217,14 @@ els.type.addEventListener('change', preloadCurrent);
 els.temperature.addEventListener('blur', readTemperature);
 els.sidebarToggle.addEventListener('click', () => setSidebar(els.sidebar.hidden));
 els.download.addEventListener('click', downloadModel);
+for (const input of [els.temperature, els.seed]) {
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      onGenerate();
+    }
+  });
+}
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !els.sidebar.hidden) setSidebar(false);
 });
