@@ -1,4 +1,4 @@
-# microscopicmodels
+# MicroscopicModels
 
 Train tiny byte-level language models on small, openly licensed text corpora.
 
@@ -30,7 +30,7 @@ A Trixie devcontainer with CPU PyTorch is in `.devcontainer/`. A 4-core Codespac
 
 ## Commands
 
-`scripts/build.sh` dispatches to the `microscopicmodels` CLI (`mm`):
+`scripts/build.sh` dispatches to the MicroscopicModels CLI (`mm`):
 
 ```bash
 ./scripts/build.sh list                          # models and dataset status
