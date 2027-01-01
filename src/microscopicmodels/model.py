@@ -12,12 +12,12 @@ import torch.nn.functional as F
 class ModelConfig:
     vocab_size: int = 256
     dim: int = 64
-    hidden_dim: int = 172
-    n_layers: int = 5
+    hidden_dim: int = 184
+    n_layers: int = 6
     n_heads: int = 8
     n_kv_heads: int = 4
-    max_seq_len: int = 512
-    dropout: float = 0.0
+    max_seq_len: int = 128
+    dropout: float = 0.05
     tie_embeddings: bool = True
 
     def __post_init__(self) -> None:
