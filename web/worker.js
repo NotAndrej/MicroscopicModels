@@ -2,6 +2,10 @@ let wasmPromise = null;
 let activeModelId = null;
 const modelCache = new Map();
 
+const MAX_NEW_TOKENS = 10000;
+const TOP_P = 0.9;
+const STOP_MODES = { cve300k: 2, licenses300k: 1 };
+
 async function initWasm() {
   if (!wasmPromise) {
     wasmPromise = (async () => {
@@ -64,21 +68,23 @@ function ensureLoaded(ex, modelId, entry) {
   activeModelId = modelId;
 }
 
-async function generate({ modelId, tokens, seed }) {
+async function generate({ modelId, seed, temperature }) {
   const ex = await initWasm();
   const entry = await loadModel(modelId);
   ensureLoaded(ex, modelId, entry);
   const prompt = new TextEncoder().encode(entry.config.prompt || '');
   if (prompt.length > ex.mm_prompt_capacity()) throw new Error('Prompt is too long');
   new Uint8Array(ex.memory.buffer, ex.mm_prompt_ptr(), prompt.length).set(prompt);
+  const temp = Number.isFinite(temperature) ? temperature : 0.8;
+  const stopMode = STOP_MODES[modelId] || 0;
   const started = performance.now();
-  const outLen = ex.mm_generate(prompt.length, tokens, seed, 1.0, 0.9, 0);
+  const outLen = ex.mm_generate(prompt.length, MAX_NEW_TOKENS, seed, temp, TOP_P, 0, stopMode);
   const elapsedMs = performance.now() - started;
   if (outLen < 0) throw new Error(`Generation failed: ${wasmError(ex)}`);
   const skip = Math.min(prompt.length, entry.config.architecture.max_seq_len);
-  const bytes = new Uint8Array(ex.memory.buffer, ex.mm_output_ptr() + skip, outLen - skip);
-  const text = new TextDecoder('utf-8').decode(bytes).trimStart().replace(/\u0000/g, '');
-  return { text, elapsedMs };
+  const bytes = new Uint8Array(ex.memory.buffer, ex.mm_output_ptr(), outLen);
+  const text = new TextDecoder('utf-8').decode(bytes);
+  return { text, tokens: Math.max(0, outLen - skip), elapsedMs };
 }
 
 let chain = Promise.resolve();
@@ -102,7 +108,6 @@ self.onmessage = (event) => {
           action: 'generate',
           modelId: msg.modelId,
           seed: msg.seed,
-          tokens: msg.tokens,
           ...result,
         });
       } else {

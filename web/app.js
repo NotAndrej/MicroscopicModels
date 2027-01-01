@@ -3,13 +3,13 @@ const MODELS = {
   license: { id: 'licenses300k', label: 'License' },
 };
 
-const DEFAULT_TOKENS = 500;
-const MAX_TOKENS = 2000;
+const DEFAULT_TEMPERATURE = 0.8;
 
 const els = {
   form: document.getElementById('controls'),
   type: document.getElementById('type'),
-  tokens: document.getElementById('tokens'),
+  temperature: document.getElementById('temperature'),
+  temperatureValue: document.getElementById('temperature-value'),
   generate: document.getElementById('generate'),
   generateLabel: document.getElementById('generate-label'),
   status: document.getElementById('status'),
@@ -70,35 +70,36 @@ function preloadCurrent() {
   send('preload', { modelId: model.id }).catch(() => {});
 }
 
-function clampTokens() {
-  let tokens = Number.parseInt(els.tokens.value, 10);
-  if (!Number.isFinite(tokens)) tokens = DEFAULT_TOKENS;
-  tokens = Math.min(MAX_TOKENS, Math.max(1, Math.round(tokens)));
-  els.tokens.value = String(tokens);
-  return tokens;
+function readTemperature() {
+  let value = Number.parseFloat(els.temperature.value);
+  if (!Number.isFinite(value)) value = DEFAULT_TEMPERATURE;
+  value = Math.min(2, Math.max(0.1, Math.round(value * 100) / 100));
+  els.temperature.value = String(value);
+  els.temperatureValue.textContent = value.toFixed(2);
+  return value;
 }
 
-function showLoading(model, tokens, seed) {
+function showLoading(model, seed) {
   els.welcome.hidden = true;
   els.result.hidden = false;
-  els.resultInfo.textContent = `${model.id} · ${tokens} tokens · seed ${seed}`;
+  els.resultInfo.textContent = `${model.id} · seed ${seed}`;
   els.copy.hidden = true;
   els.resultText.className = 'result-text loading';
   els.resultText.textContent = 'generating';
 }
 
-function showResult(model, tokens, seed, res) {
+function showResult(model, seed, res) {
   const seconds = (res.elapsedMs / 1000).toFixed(2);
-  els.resultInfo.textContent = `${model.id} · ${tokens} tokens · seed ${seed} · ${seconds} s`;
+  els.resultInfo.textContent = `${model.id} · ${res.tokens} tokens · seed ${seed} · ${seconds} s`;
   els.resultText.className = 'result-text';
-  els.resultText.textContent = res.text || '(empty output)';
-  currentText = res.text || '';
+  els.resultText.textContent = res.text;
+  currentText = res.text;
   els.copy.hidden = false;
   els.copy.textContent = 'Copy';
 }
 
-function showError(model, tokens, seed, message) {
-  els.resultInfo.textContent = `${model.id} · ${tokens} tokens · seed ${seed} · error`;
+function showError(model, seed, message) {
+  els.resultInfo.textContent = `${model.id} · seed ${seed} · error`;
   els.copy.hidden = true;
   els.resultText.className = 'result-text error';
   els.resultText.textContent = message || 'Generation failed.';
@@ -110,7 +111,7 @@ function setBusy(value) {
   els.generateLabel.textContent = value ? 'Generating…' : 'Generate';
   els.generate.setAttribute('aria-busy', value ? 'true' : 'false');
   els.type.disabled = value;
-  els.tokens.disabled = value;
+  els.temperature.disabled = value;
 }
 
 async function copyText(text) {
@@ -134,28 +135,33 @@ async function onSubmit(event) {
   if (busy || !ready) return;
   const model = MODELS[els.type.value];
   if (!model) return;
-  const tokens = clampTokens();
+  const temperature = readTemperature();
   const seed = randomSeed();
   setBusy(true);
-  showLoading(model, tokens, seed);
+  showLoading(model, seed);
   try {
-    const res = await send('generate', { modelId: model.id, tokens, seed });
-    showResult(model, tokens, seed, res);
+    const res = await send('generate', { modelId: model.id, seed, temperature });
+    showResult(model, seed, res);
   } catch (err) {
-    showError(model, tokens, seed, err && err.message ? err.message : String(err));
+    showError(model, seed, err && err.message ? err.message : String(err));
   } finally {
     setBusy(false);
   }
 }
 
+function showFatal(info, message) {
+  els.welcome.hidden = true;
+  els.result.hidden = false;
+  els.resultInfo.textContent = info;
+  els.copy.hidden = true;
+  els.resultText.className = 'result-text error';
+  els.resultText.textContent = message;
+}
+
 function init() {
   if (!('WebAssembly' in window) || !('Worker' in window)) {
     setStatus('error', 'wasm: unavailable');
-    els.welcome.hidden = true;
-    els.result.hidden = false;
-    els.resultInfo.textContent = 'browser unsupported';
-    els.resultText.className = 'result-text error';
-    els.resultText.textContent = 'This browser does not support Web Workers and WebAssembly.';
+    showFatal('browser unsupported', 'This browser does not support Web Workers and WebAssembly.');
     return;
   }
   worker = new Worker('worker.js');
@@ -165,11 +171,7 @@ function init() {
     els.generate.disabled = true;
     for (const { reject } of pending.values()) reject(new Error('Worker failed to load'));
     pending.clear();
-    els.welcome.hidden = true;
-    els.result.hidden = false;
-    els.resultInfo.textContent = 'worker error';
-    els.resultText.className = 'result-text error';
-    els.resultText.textContent = event.message || 'Worker failed to load.';
+    showFatal('worker error', event.message || 'Worker failed to load.');
   };
   send('init')
     .then(() => {
@@ -181,17 +183,13 @@ function init() {
     .catch((err) => {
       setStatus('error', 'wasm: failed');
       els.generate.disabled = true;
-      els.welcome.hidden = true;
-      els.result.hidden = false;
-      els.resultInfo.textContent = 'wasm error';
-      els.resultText.className = 'result-text error';
-      els.resultText.textContent = err && err.message ? err.message : 'Failed to initialize WASM.';
+      showFatal('wasm error', err && err.message ? err.message : 'Failed to initialize WASM.');
     });
 }
 
 els.form.addEventListener('submit', onSubmit);
 els.type.addEventListener('change', preloadCurrent);
-els.tokens.addEventListener('blur', clampTokens);
+els.temperature.addEventListener('input', readTemperature);
 els.copy.addEventListener('click', async () => {
   try {
     await copyText(currentText);
@@ -204,4 +202,5 @@ els.copy.addEventListener('click', async () => {
   }, 1400);
 });
 
+readTemperature();
 init();

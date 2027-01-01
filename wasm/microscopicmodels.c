@@ -3,6 +3,7 @@ typedef unsigned int u32;
 typedef int i32;
 typedef unsigned long long u64;
 typedef float f32;
+typedef double f64;
 
 #define MODEL_CAP (4u * 1024u * 1024u)
 #define PROMPT_CAP 4096
@@ -68,7 +69,15 @@ static f32 scores_buf[MAX_SEQ];
 static int idx_buf[MAX_VOCAB];
 static f32 k_cache[MAX_LAYERS * MAX_SEQ * MAX_KV_DIM];
 static f32 v_cache[MAX_LAYERS * MAX_SEQ * MAX_KV_DIM];
-static u64 rng_state;
+
+#define MT_N 624
+#define MT_M 397
+#define MT_MATRIX_A 0x9908b0dfu
+#define MT_UMASK 0x80000000u
+#define MT_LMASK 0x7fffffffu
+static u32 mt_state[MT_N];
+static int mt_left;
+static int mt_next;
 
 static void set_error(const char *msg) {
   int i = 0;
@@ -79,27 +88,92 @@ static void set_error(const char *msg) {
   error_buf[i] = 0;
 }
 
-static f32 mm_expf(f32 x) {
-  if (x < -87.0f) return 0.0f;
-  if (x > 88.0f) x = 88.0f;
-  const f32 inv_ln2 = 1.4426950408889634f;
-  f32 z = x * inv_ln2;
-  int ni = (int)(z >= 0.0f ? z + 0.5f : z - 0.5f);
-  f32 r = x - (f32)ni * 0.6931471805599453f;
-  f32 p = 1.0f + r * (1.0f + r * (0.5f + r * (0.16666667f + r * (0.041666668f +
-          r * (0.008333334f + r * (0.0013888889f + r * 0.0001984127f))))));
-  union { u32 u; f32 f; } scale;
-  scale.u = (u32)(ni + 127) << 23;
+static f64 mm_expd(f64 x) {
+  if (x < -745.0) return 0.0;
+  if (x > 709.0) return 1.7976931348623157e308;
+  const f64 inv_ln2 = 1.4426950408889634074;
+  const f64 ln2_hi = 0.693147180369123816490;
+  const f64 ln2_lo = 1.90821492927058770002e-10;
+  f64 z = x * inv_ln2;
+  int n = (int)(z >= 0.0 ? z + 0.5 : z - 0.5);
+  f64 r = (x - (f64)n * ln2_hi) - (f64)n * ln2_lo;
+  f64 p = 1.0 + r * (1.0 + r * (0.5 + r * (0.16666666666666666 + r * (0.041666666666666664 +
+          r * (0.008333333333333333 + r * (0.001388888888888889 + r * (0.0001984126984126984 +
+          r * (0.0000248015873015873 + r * (0.0000027557319223985893 +
+          r * (0.0000002755731922398589 + r * 0.00000002505210838544172))))))))));
+  union { u64 u; f64 f; } scale;
+  scale.u = (u64)(n + 1023) << 52;
   return p * scale.f;
 }
 
-static f32 rng_f32(void) {
-  rng_state += 0x9E3779B97F4A7C15ULL;
-  u64 z = rng_state;
-  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-  z ^= z >> 31;
-  return (f32)((u32)(z >> 40)) * (1.0f / 16777216.0f);
+static f32 mm_expf(f32 x) {
+  return (f32)mm_expd((f64)x);
+}
+
+static f64 mm_logd(f64 x) {
+  union { u64 u; f64 f; } v;
+  v.f = x;
+  int e = (int)((v.u >> 52) & 0x7ffu) - 1023;
+  v.u = (v.u & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL;
+  f64 m = v.f;
+  if (m > 1.4142135623730951) {
+    m *= 0.5;
+    e += 1;
+  }
+  f64 y = (m - 1.0) / (m + 1.0);
+  f64 y2 = y * y;
+  f64 term = y;
+  f64 sum = 0.0;
+  for (int k = 1; k <= 31; k += 2) {
+    sum += term / (f64)k;
+    term *= y2;
+  }
+  return 2.0 * sum + (f64)e * 0.693147180559945309417232121458176568;
+}
+
+static u32 mt_twist(u32 u, u32 v) {
+  u32 mix = (u & MT_UMASK) | (v & MT_LMASK);
+  return (mix >> 1) ^ ((v & 1u) ? MT_MATRIX_A : 0u);
+}
+
+static void mt_next_state(void) {
+  u32 *p = mt_state;
+  mt_left = MT_N;
+  mt_next = 0;
+  for (int j = MT_N - MT_M + 1; --j; p++) {
+    *p = p[MT_M] ^ mt_twist(p[0], p[1]);
+  }
+  for (int j = MT_M; --j; p++) {
+    *p = p[MT_M - MT_N] ^ mt_twist(p[0], p[1]);
+  }
+  *p = p[MT_M - MT_N] ^ mt_twist(p[0], mt_state[0]);
+}
+
+static void mt_init(u64 seed) {
+  mt_state[0] = (u32)(seed & 0xffffffffu);
+  for (int j = 1; j < MT_N; j++) {
+    mt_state[j] = 1812433253u * (mt_state[j - 1] ^ (mt_state[j - 1] >> 30)) + (u32)j;
+  }
+  mt_left = 1;
+  mt_next = 0;
+}
+
+static u32 mt_random(void) {
+  if (--mt_left == 0) mt_next_state();
+  u32 y = mt_state[mt_next++];
+  y ^= (y >> 11);
+  y ^= (y << 7) & 0x9d2c5680u;
+  y ^= (y << 15) & 0xefc60000u;
+  y ^= (y >> 18);
+  return y;
+}
+
+static f64 mt_uniform_double(void) {
+  u32 hi = mt_random();
+  u32 lo = mt_random();
+  u64 val = ((u64)hi << 32) | (u64)lo;
+  val &= (1ULL << 53) - 1ULL;
+  return (f64)val * (1.0 / 9007199254740992.0);
 }
 
 static void matvec(const f32 *w, const f32 *x, f32 *out, int out_dim, int in_dim) {
@@ -210,6 +284,17 @@ static void forward_token(int tok, int pos) {
   }
 }
 
+static void softmax_inplace(f32 *a, int n) {
+  f32 mx = a[0];
+  for (int i = 1; i < n; i++) if (a[i] > mx) mx = a[i];
+  f32 sum = 0.0f;
+  for (int i = 0; i < n; i++) {
+    a[i] = mm_expf(a[i] - mx);
+    sum += a[i];
+  }
+  for (int i = 0; i < n; i++) a[i] /= sum;
+}
+
 static int sample_next(f32 temperature, f32 top_p, int top_k) {
   const int vocab = cfg_vocab;
   if (temperature <= 0.0f) {
@@ -217,8 +302,7 @@ static int sample_next(f32 temperature, f32 top_p, int top_k) {
     for (int i = 1; i < vocab; i++) if (logits_buf[i] > logits_buf[best]) best = i;
     return best;
   }
-  f32 inv_t = 1.0f / temperature;
-  for (int i = 0; i < vocab; i++) logits_buf[i] *= inv_t;
+  for (int i = 0; i < vocab; i++) logits_buf[i] = logits_buf[i] / temperature;
 
   if (top_k > 0 && top_k < vocab) {
     for (int i = 0; i < vocab; i++) idx_buf[i] = i;
@@ -251,46 +335,32 @@ static int sample_next(f32 temperature, f32 top_p, int top_k) {
     f32 mx = logits_buf[idx_buf[0]];
     f32 sum = 0.0f;
     for (int r = 0; r < vocab; r++) {
-      f32 p = mm_expf(logits_buf[idx_buf[r]] - mx);
-      probs_buf[r] = p;
-      sum += p;
+      probs_buf[r] = mm_expf(logits_buf[idx_buf[r]] - mx);
+      sum += probs_buf[r];
     }
-    f32 cum = 0.0f;
-    f32 kept_sum = 0.0f;
+    for (int r = 0; r < vocab; r++) probs_buf[r] /= sum;
+    f32 cumulative = 0.0f;
     for (int r = 0; r < vocab; r++) {
-      f32 p = probs_buf[r] / sum;
-      if (cum <= top_p) {
-        probs_buf[r] = p;
-        kept_sum += p;
-      } else {
-        probs_buf[r] = 0.0f;
-      }
-      cum += p;
+      f32 p = probs_buf[r];
+      cumulative += p;
+      if ((cumulative - p) > top_p) logits_buf[idx_buf[r]] = -3.402823e38f;
     }
-    if (kept_sum <= 0.0f) return idx_buf[0];
-    f32 u = rng_f32() * kept_sum;
-    f32 acc = 0.0f;
-    for (int r = 0; r < vocab; r++) {
-      acc += probs_buf[r];
-      if (u < acc) return idx_buf[r];
-    }
-    return idx_buf[0];
   }
 
-  f32 mx = logits_buf[0];
-  for (int i = 1; i < vocab; i++) if (logits_buf[i] > mx) mx = logits_buf[i];
-  f32 sum = 0.0f;
+  softmax_inplace(logits_buf, vocab);
+
+  int best = 0;
+  f32 best_ratio = -3.402823e38f;
   for (int i = 0; i < vocab; i++) {
-    probs_buf[i] = mm_expf(logits_buf[i] - mx);
-    sum += probs_buf[i];
+    f64 u = mt_uniform_double();
+    f32 q = (f32)(-mm_logd(1.0 - u));
+    f32 ratio = logits_buf[i] / q;
+    if (ratio > best_ratio) {
+      best_ratio = ratio;
+      best = i;
+    }
   }
-  f32 u = rng_f32() * sum;
-  f32 acc = 0.0f;
-  for (int i = 0; i < vocab; i++) {
-    acc += probs_buf[i];
-    if (u < acc) return i;
-  }
-  return vocab - 1;
+  return best;
 }
 
 EXPORT u32 mm_model_ptr(void) { return (u32)(unsigned long)model_buf; }
@@ -378,7 +448,40 @@ EXPORT int mm_load(int nbytes, int vocab, int dim, int hidden, int layers, int h
   return 0;
 }
 
-EXPORT int mm_generate(int prompt_len, int max_new_tokens, u32 seed, f32 temperature, f32 top_p, int top_k) {
+static int is_ws_byte(u8 c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+static int ends_sentence(const u8 *buf, int len) {
+  int i = len - 1;
+  while (i >= 0 && is_ws_byte(buf[i])) i--;
+  if (i < 0) return 0;
+  u8 c = buf[i];
+  if (c == '.' || c == '!' || c == '?') return 1;
+  if (c == '"' || c == '\'' || c == ')' || c == ']') {
+    i--;
+    while (i >= 0 && is_ws_byte(buf[i])) i--;
+    if (i >= 0) {
+      u8 p = buf[i];
+      return p == '.' || p == '!' || p == '?';
+    }
+  }
+  return 0;
+}
+
+static int suffix_is(const u8 *buf, int len, const char *pat, int pat_len) {
+  if (len < pat_len) return 0;
+  for (int i = 0; i < pat_len; i++) {
+    if (buf[len - pat_len + i] != (u8)pat[i]) return 0;
+  }
+  return 1;
+}
+
+static void trim_trailing_ws(u8 *buf, int *len, int floor_len) {
+  while (*len > floor_len && is_ws_byte(buf[*len - 1])) (*len)--;
+}
+
+EXPORT int mm_generate(int prompt_len, int max_new_tokens, u32 seed, f32 temperature, f32 top_p, int top_k, int stop_mode) {
   if (!loaded) {
     set_error("model not loaded");
     return -1;
@@ -402,12 +505,16 @@ EXPORT int mm_generate(int prompt_len, int max_new_tokens, u32 seed, f32 tempera
   }
   if (max_new_tokens > OUTPUT_CAP - n_tokens) max_new_tokens = OUTPUT_CAP - n_tokens;
 
-  rng_state = (u64)seed * 0x9E3779B97F4A7C15ULL + 0xD1B54A32D192ED03ULL;
+  mt_init((u64)seed);
   int generated = 0;
+  int base_len = n_tokens;
   int prompt_keep = cfg_max_seq / 2;
   if (prompt_keep < 1) prompt_keep = 1;
+  int last_good_para = 0;
+  int space_run = 0;
+  int stop_early = 0;
 
-  while (generated < max_new_tokens) {
+  while (generated < max_new_tokens && !stop_early) {
     int ctx_start = 0;
     int ctx_len = n_tokens;
     if (n_tokens > prompt_keep) {
@@ -422,9 +529,51 @@ EXPORT int mm_generate(int prompt_len, int max_new_tokens, u32 seed, f32 tempera
       int nxt = sample_next(temperature, top_p, top_k);
       output_buf[n_tokens++] = (u8)nxt;
       generated++;
-      if (generated >= max_new_tokens || i == chunk - 1) break;
+      space_run = (nxt == ' ') ? space_run + 1 : 0;
+
+      if (stop_mode != 0) {
+        int gen_len = n_tokens - base_len;
+        if (n_tokens >= 4 && output_buf[n_tokens - 1] == '\n' && output_buf[n_tokens - 2] == '\n') {
+          if (ends_sentence(output_buf, n_tokens - 2)) {
+            last_good_para = n_tokens;
+            int min_gen = stop_mode == 1 ? 200 : 700;
+            if (gen_len >= min_gen) {
+              stop_early = 1;
+            }
+          }
+        }
+        if (stop_mode == 2 && !stop_early && gen_len >= 200) {
+          if (suffix_is(output_buf, n_tokens, "\n### Impact", 11) ||
+              suffix_is(output_buf, n_tokens, "\n## Impact", 10) ||
+              suffix_is(output_buf, n_tokens, "\n# Impact", 9)) {
+            int cut = suffix_is(output_buf, n_tokens, "\n### Impact", 11) ? 11 :
+                      (suffix_is(output_buf, n_tokens, "\n## Impact", 10) ? 10 : 9);
+            n_tokens -= cut;
+            trim_trailing_ws(output_buf, &n_tokens, base_len);
+            stop_early = 1;
+          }
+        }
+        if (!stop_early && space_run >= 300) {
+          if (last_good_para > base_len) {
+            n_tokens = last_good_para;
+          } else {
+            n_tokens -= space_run;
+          }
+          trim_trailing_ws(output_buf, &n_tokens, base_len);
+          stop_early = 1;
+        }
+      }
+
+      if (stop_early || generated >= max_new_tokens || i == chunk - 1) break;
       forward_token(nxt, ctx_len + i);
     }
+  }
+
+  if (stop_mode != 0) {
+    if (!stop_early && last_good_para > base_len) {
+      n_tokens = last_good_para;
+    }
+    trim_trailing_ws(output_buf, &n_tokens, base_len);
   }
   return n_tokens;
 }
