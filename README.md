@@ -121,7 +121,7 @@ A model config can set `"dataset": "other_dataset"` so several model sizes can s
 ## Limitations
 
 - 302,912 parameters and 128-byte context produce locally fluent, globally incoherent text
-- Outputs can reproduce fragments of training text; do not treat generated licenses, CVEs or forum answers as real
+- Outputs can reproduce fragments of training text; do not treat generated responces as real
 - Sampling stops at the context window unless sliding-window mode is enabled; sliding-window chunks have no long-range coherence
 - CPU-only training is dominated by attention at longer contexts; seq 256 is about 2.4x slower than seq 128 on the same machine
 
