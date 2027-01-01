@@ -4,7 +4,7 @@ const modelCache = new Map();
 
 const MAX_NEW_TOKENS = 10000;
 const TOP_P = 0.9;
-const STOP_MODES = { cve300k: 2, licenses300k: 1, se300k: 3, bible300k: 4 };
+const STOP_MODES = { cve300k: 2, licenses300k: 1, se300k: 3, bible300k: 4, rfc300k: 5 };
 
 async function initWasm() {
   if (!wasmPromise) {
