@@ -469,6 +469,20 @@ static int ends_sentence(const u8 *buf, int len) {
   return 0;
 }
 
+static int contains_str(const u8 *buf, int start, int end, const char *pat, int pat_len) {
+  for (int i = start; i + pat_len <= end; i++) {
+    int ok = 1;
+    for (int j = 0; j < pat_len; j++) {
+      if (buf[i + j] != (u8)pat[j]) {
+        ok = 0;
+        break;
+      }
+    }
+    if (ok) return 1;
+  }
+  return 0;
+}
+
 static int suffix_is(const u8 *buf, int len, const char *pat, int pat_len) {
   if (len < pat_len) return 0;
   for (int i = 0; i < pat_len; i++) {
@@ -542,11 +556,17 @@ EXPORT int mm_generate(int prompt_len, int max_new_tokens, u32 seed, f32 tempera
           line_end = n_tokens >= 4 && output_buf[n_tokens - 1] == '\n' && output_buf[n_tokens - 2] == '\n';
           content_len = n_tokens - 2;
         }
-        if (line_end && ends_sentence(output_buf, content_len)) {
-          last_good_para = n_tokens;
-          int min_gen = stop_mode == 1 ? 200 : (stop_mode == 2 ? 700 : 300);
-          if (gen_len >= min_gen) {
+        if (line_end) {
+          int signoff_done = stop_mode == 6 && gen_len >= 120 &&
+              contains_str(output_buf, base_len, n_tokens, "Signed-off-by", 13);
+          int sentence_done = ends_sentence(output_buf, content_len);
+          if (signoff_done) {
+            last_good_para = n_tokens;
             stop_early = 1;
+          } else if (sentence_done) {
+            last_good_para = n_tokens;
+            int min_gen = stop_mode == 1 ? 200 : (stop_mode == 2 ? 700 : (stop_mode == 6 ? 1200 : 300));
+            if (gen_len >= min_gen) stop_early = 1;
           }
         }
         if (stop_mode == 2 && !stop_early && gen_len >= 200) {

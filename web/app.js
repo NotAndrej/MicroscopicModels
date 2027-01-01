@@ -4,6 +4,7 @@ const MODELS = {
   se: { id: 'se300k', label: 'Super User' },
   bible: { id: 'bible300k', label: 'Bible' },
   rfc: { id: 'rfc300k', label: 'IETF RFC' },
+  kernel: { id: 'kernelcommits300k', label: 'Kernel commits' },
 };
 
 const DEFAULT_TEMPERATURE = 0.8;
