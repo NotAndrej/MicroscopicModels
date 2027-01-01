@@ -10,7 +10,8 @@ async function initWasm() {
   if (!wasmPromise) {
     wasmPromise = (async () => {
       const url = new URL('./wasm/microscopicmodels.wasm', self.location);
-      const response = await fetch(url);
+      url.searchParams.set('v', '20270101-1');
+      const response = await fetch(url, { cache: 'no-store' });
       if (!response.ok) throw new Error(`Failed to load WASM (${response.status})`);
       const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
       return instance.exports;
@@ -31,8 +32,8 @@ async function loadModel(modelId) {
   if (modelCache.has(modelId)) return modelCache.get(modelId);
   const base = new URL(`./models/${encodeURIComponent(modelId)}/`, self.location);
   const [configResponse, modelResponse] = await Promise.all([
-    fetch(new URL('config.json', base)),
-    fetch(new URL('model.bin', base)),
+    fetch(new URL('config.json', base), { cache: 'no-store' }),
+    fetch(new URL('model.bin', base), { cache: 'no-store' }),
   ]);
   if (!configResponse.ok) throw new Error(`Missing config.json for ${modelId} (${configResponse.status})`);
   if (!modelResponse.ok) throw new Error(`Missing model.bin for ${modelId} (${modelResponse.status})`);

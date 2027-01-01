@@ -4,7 +4,7 @@ const MODELS = {
   se: { id: 'se300k', label: 'Super User' },
   bible: { id: 'bible300k', label: 'Bible' },
   rfc: { id: 'rfc300k', label: 'IETF RFC' },
-  kernel: { id: 'kernelcommits300k', label: 'Kernel commits' },
+  kernel: { id: 'kernelcommits300k', label: 'Linux kernel commits' },
 };
 
 const DEFAULT_TEMPERATURE = 0.8;
@@ -195,7 +195,7 @@ function init() {
     showFatal('This browser does not support Web Workers and WebAssembly.');
     return;
   }
-  worker = new Worker('worker.js');
+  worker = new Worker('worker.js?v=20270101-1');
   worker.onmessage = handleWorkerMessage;
   worker.onerror = (event) => {
     els.generate.disabled = true;
