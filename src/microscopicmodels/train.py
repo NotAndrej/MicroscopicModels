@@ -62,6 +62,80 @@ def _lr_at(step: int, max_steps: int, lr: float, warmup_steps: int, min_lr_ratio
     return min_lr + 0.5 * (lr - min_lr) * (1.0 + math.cos(math.pi * progress))
 
 
+def benchmark_model(
+    model_dir: Path,
+    dataset_dir: Path,
+    *,
+    steps: int = 5,
+    batch_size: int | None = None,
+    seq_len: int | None = None,
+    threads: int | None = None,
+) -> dict[str, Any]:
+    model_dir = Path(model_dir)
+    dataset_dir = Path(dataset_dir)
+    cfg = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
+    model_cfg = ModelConfig(**cfg["model"])
+    train_cfg = dict(TRAIN_DEFAULTS)
+    train_cfg.update(cfg.get("train", {}) or {})
+
+    processed = dataset_dir / "processed"
+    if not all((processed / name).is_file() for name in ("train.bin", "meta.json")):
+        data_cfg = cfg.get("data", {}) or {}
+        prepare_data(
+            dataset_dir,
+            val_fraction=float(data_cfg.get("val_fraction", 0.01)),
+            min_val_bytes=int(data_cfg.get("min_val_bytes", 65536)),
+            seed=int(data_cfg.get("seed", 1337)),
+        )
+    data = _load_binary(processed / "train.bin")
+    bs = int(batch_size if batch_size is not None else train_cfg["batch_size"])
+    sl = int(seq_len if seq_len is not None else model_cfg.max_seq_len)
+    if sl < 1 or sl > model_cfg.max_seq_len:
+        raise ValueError(f"seq_len must be between 1 and {model_cfg.max_seq_len}")
+    if len(data) <= sl + 1:
+        raise ValueError("training data is too small for the requested seq_len")
+    if steps < 1:
+        raise ValueError("steps must be >= 1")
+    if threads is not None:
+        torch.set_num_threads(int(threads))
+
+    torch.manual_seed(int(train_cfg["seed"]))
+    model = TinyLM(model_cfg)
+    model.train()
+    optimizer = torch.optim.AdamW(model.parameters(), lr=float(train_cfg["lr"]))
+    gen = torch.Generator().manual_seed(int(train_cfg["seed"]) + 1)
+
+    def run_step() -> tuple[int, float]:
+        xb, yb = _batch(data, bs, sl, gen)
+        optimizer.zero_grad(set_to_none=True)
+        _, loss, _ = model(xb, yb)
+        loss.backward()
+        optimizer.step()
+        return xb.numel(), float(loss.item())
+
+    run_step()
+    start = time.time()
+    tokens = 0
+    last_loss = 0.0
+    for _ in range(steps):
+        n, last_loss = run_step()
+        tokens += n
+    elapsed = time.time() - start
+    return {
+        "device": "cpu",
+        "threads": torch.get_num_threads(),
+        "params": model_cfg.param_count(),
+        "seq_len": sl,
+        "batch_size": bs,
+        "steps": steps,
+        "tokens": tokens,
+        "seconds": round(elapsed, 3),
+        "tokens_per_sec": round(tokens / max(elapsed, 1e-9), 1),
+        "sec_per_step": round(elapsed / steps, 3),
+        "last_loss": last_loss,
+    }
+
+
 def train_model(
     model_dir: Path,
     dataset_dir: Path,

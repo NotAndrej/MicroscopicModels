@@ -161,6 +161,25 @@ def _cmd_train(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bench(args: argparse.Namespace) -> int:
+    root = _root(args)
+    model_dir = _model_dir(root, args.model)
+    cfg = _load_config(model_dir)
+    dataset_dir = _resolve_dataset_dir(root, args.model, cfg)
+    from .train import benchmark_model
+
+    result = benchmark_model(
+        model_dir,
+        dataset_dir,
+        steps=args.steps,
+        batch_size=args.batch_size,
+        seq_len=args.seq_len,
+        threads=args.threads,
+    )
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def _cmd_sample(args: argparse.Namespace) -> int:
     root = _root(args)
     model_dir = _model_dir(root, args.model)
@@ -256,6 +275,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_prepare.add_argument("--min-val-bytes", type=int)
     p_prepare.add_argument("--seed", type=int)
     p_prepare.set_defaults(func=_cmd_prepare)
+
+    p_bench = sub.add_parser("bench", help="benchmark training throughput")
+    _add_model_arg(p_bench)
+    p_bench.add_argument("--steps", type=int, default=5)
+    p_bench.add_argument("--batch-size", type=int)
+    p_bench.add_argument("--seq-len", type=int)
+    p_bench.add_argument("--threads", type=int)
+    p_bench.set_defaults(func=_cmd_bench)
 
     p_train = sub.add_parser("train", help="train a model")
     _add_model_arg(p_train)
