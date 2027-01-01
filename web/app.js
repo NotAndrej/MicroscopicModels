@@ -7,6 +7,7 @@ const MODELS = {
 const DEFAULT_TEMPERATURE = 0.8;
 
 const els = {
+  app: document.getElementById('app'),
   type: document.getElementById('type'),
   temperature: document.getElementById('temperature'),
   seed: document.getElementById('seed'),
@@ -15,11 +16,8 @@ const els = {
   download: document.getElementById('download'),
   sidebar: document.getElementById('sidebar'),
   sidebarToggle: document.getElementById('sidebar-toggle'),
-  status: document.getElementById('status'),
-  statusText: document.getElementById('status-text'),
   welcome: document.getElementById('welcome'),
   result: document.getElementById('result'),
-  resultInfo: document.getElementById('result-info'),
   resultText: document.getElementById('result-text'),
   copy: document.getElementById('copy'),
 };
@@ -30,11 +28,6 @@ const pending = new Map();
 let ready = false;
 let busy = false;
 let currentText = '';
-
-function setStatus(state, text) {
-  els.status.dataset.state = state;
-  els.statusText.textContent = text;
-}
 
 function send(action, payload = {}) {
   return new Promise((resolve, reject) => {
@@ -76,6 +69,7 @@ function preloadCurrent() {
 function setSidebar(open) {
   els.sidebar.hidden = !open;
   els.sidebarToggle.setAttribute('aria-expanded', String(open));
+  els.app.classList.toggle('sidebar-open', open);
 }
 
 function readTemperature() {
@@ -97,19 +91,16 @@ function readSeed() {
   return value;
 }
 
-function showLoading(model, seed) {
+function showLoading() {
   currentText = '';
   els.welcome.hidden = true;
   els.result.hidden = false;
-  els.resultInfo.textContent = `${model.id} · seed ${seed}`;
   els.copy.hidden = true;
   els.resultText.className = 'result-text loading';
   els.resultText.textContent = 'generating';
 }
 
-function showResult(model, seed, res) {
-  const seconds = (res.elapsedMs / 1000).toFixed(2);
-  els.resultInfo.textContent = `${model.id} · ${res.tokens} tokens · seed ${seed} · ${seconds} s`;
+function showResult(res) {
   els.resultText.className = 'result-text';
   els.resultText.textContent = res.text;
   currentText = res.text;
@@ -117,11 +108,10 @@ function showResult(model, seed, res) {
   els.copy.textContent = 'Copy';
 }
 
-function showError(model, seed, message) {
+function showError(message) {
   currentText = '';
   els.welcome.hidden = true;
   els.result.hidden = false;
-  els.resultInfo.textContent = seed === null ? `${model.id} · seed error` : `${model.id} · seed ${seed} · error`;
   els.copy.hidden = true;
   els.resultText.className = 'result-text error';
   els.resultText.textContent = message || 'Generation failed.';
@@ -164,8 +154,7 @@ function downloadModel() {
   link.remove();
 }
 
-async function onSubmit(event) {
-  event.preventDefault();
+async function onGenerate() {
   if (busy || !ready) return;
   const model = MODELS[els.type.value];
   if (!model) return;
@@ -174,25 +163,24 @@ async function onSubmit(event) {
   try {
     seed = readSeed();
   } catch (err) {
-    showError(model, null, err.message);
+    showError(err.message);
     return;
   }
   setBusy(true);
-  showLoading(model, seed);
+  showLoading();
   try {
     const res = await send('generate', { modelId: model.id, seed, temperature });
-    showResult(model, seed, res);
+    showResult(res);
   } catch (err) {
-    showError(model, seed, err && err.message ? err.message : String(err));
+    showError(err && err.message ? err.message : String(err));
   } finally {
     setBusy(false);
   }
 }
 
-function showFatal(info, message) {
+function showFatal(message) {
   els.welcome.hidden = true;
   els.result.hidden = false;
-  els.resultInfo.textContent = info;
   els.copy.hidden = true;
   els.resultText.className = 'result-text error';
   els.resultText.textContent = message;
@@ -200,34 +188,30 @@ function showFatal(info, message) {
 
 function init() {
   if (!('WebAssembly' in window) || !('Worker' in window)) {
-    setStatus('error', 'wasm: unavailable');
-    showFatal('browser unsupported', 'This browser does not support Web Workers and WebAssembly.');
+    showFatal('This browser does not support Web Workers and WebAssembly.');
     return;
   }
   worker = new Worker('worker.js');
   worker.onmessage = handleWorkerMessage;
   worker.onerror = (event) => {
-    setStatus('error', 'wasm: failed');
     els.generate.disabled = true;
     for (const { reject } of pending.values()) reject(new Error('Worker failed to load'));
     pending.clear();
-    showFatal('worker error', event.message || 'Worker failed to load.');
+    showFatal(event.message || 'Worker failed to load.');
   };
   send('init')
     .then(() => {
       ready = true;
-      setStatus('ready', 'wasm: ready');
       els.generate.disabled = false;
       preloadCurrent();
     })
     .catch((err) => {
-      setStatus('error', 'wasm: failed');
       els.generate.disabled = true;
-      showFatal('wasm error', err && err.message ? err.message : 'Failed to initialize WASM.');
+      showFatal(err && err.message ? err.message : 'Failed to initialize WASM.');
     });
 }
 
-els.generate.addEventListener('click', onSubmit);
+els.generate.addEventListener('click', onGenerate);
 els.type.addEventListener('change', preloadCurrent);
 els.temperature.addEventListener('blur', readTemperature);
 els.sidebarToggle.addEventListener('click', () => setSidebar(els.sidebar.hidden));
