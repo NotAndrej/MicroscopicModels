@@ -10,7 +10,7 @@ Each model is 302,912 parameters (~1.2 MB fp32), runs on CPU, and learns the sur
 |---|---|---:|---:|---|
 | `licenses300k` | 3,154 deduped English license texts, 21.4 MB | 302,912 | 128 bytes | Trained 8,000 steps, val loss 0.9202; release `licenses300k-v1` |
 | `cve300k` | 31,279 GitHub Security Advisory descriptions, 61.1 MB | 302,912 | 128 bytes | Trained 8,000 steps, val loss 1.3510; release `cve300k-v1` |
-| `se300k` | 69,692 Stack Exchange Super User posts, 60.0 MB | 302,912 | 128 bytes | Dataset ready, training pending |
+| `se300k` | 69,692 Stack Exchange Super User posts, 60.0 MB | 302,912 | 128 bytes | Trained 8,000 steps, val loss 1.5007; release `se300k-v1` |
 
 All three use the same architecture: byte vocab 256, 6 layers, dim 64, hidden 184, 8 heads with 4 KV heads, RoPE, RMSNorm, SwiGLU, tied embeddings. Training: 8,000 steps, batch 32, seq 128.
 
@@ -92,14 +92,11 @@ Validator rules (`src/microscopicmodels/manifest.py`):
 
 ## Releases
 
-Model weights are published as GitHub Releases (`licenses300k-v1`, `cve300k-v1`), each containing:
+Model weights are published as GitHub Releases (`licenses300k-v1`, `cve300k-v1`, `se300k-v1`). Each release has a single asset:
 
-- `<model>-model.pt` PyTorch checkpoint
-- `<model>-config.json`, `<model>-prompt.txt`
-- `<model>-sample.txt`
-- `NOTICE.txt`, `<model>-manifest.yaml`, `checksums.txt`
+- `<model>-model.pt` — PyTorch checkpoint (GitHub displays the asset digest automatically)
 
-The checkpoints are PyTorch `state_dict` files, not GGUF. To run a downloaded checkpoint, use the repo sampler:
+Configs, prompts, dataset manifests and attribution remain in the repo. The checkpoints are PyTorch `state_dict` files, not GGUF. To run a downloaded checkpoint, use the repo sampler:
 
 ```bash
 ./scripts/build.sh sample licenses300k --checkpoint licenses300k-model.pt \
