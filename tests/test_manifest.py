@@ -103,6 +103,18 @@ def test_validate_allows_gpl_dataset_with_gpl_source(tmp_path: Path) -> None:
     assert lock["sources"][0]["license"] == "GPL-2.0-only"
 
 
+def test_validate_accepts_youtube_titles(tmp_path: Path) -> None:
+    dataset_dir = make_dataset(
+        tmp_path,
+        {"raw/a.txt": b"gone wrong\n"},
+        source_license="LicenseRef-YouTubeTitles",
+        dataset_license="LicenseRef-YouTubeTitles",
+    )
+    lock = validate_manifest(dataset_dir / "manifest.yaml")
+    assert lock["sources"][0]["license"] == "LicenseRef-YouTubeTitles"
+    assert lock["dataset"]["license"] == "LicenseRef-YouTubeTitles"
+
+
 def test_validate_accepts_source_available_mitnc(tmp_path: Path) -> None:
     dataset_dir = make_dataset(
         tmp_path, {"raw/a.txt": b"hello\n"}, source_license="LicenseRef-MITNC-1.1"

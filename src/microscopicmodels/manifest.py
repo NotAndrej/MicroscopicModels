@@ -72,9 +72,9 @@ SHAREALIKE_LICENSES = frozenset(
         "ODbL-1.0",
     }
 ) | COPYLEFT_LICENSES
-SOURCE_AVAILABLE_LICENSES = frozenset({"LicenseRef-MITNC-1.1", "LicenseRef-IETF-TLP"})
+SOURCE_AVAILABLE_LICENSES = frozenset({"LicenseRef-MITNC-1.1", "LicenseRef-IETF-TLP", "LicenseRef-YouTubeTitles"})
 ALLOWED_SOURCE_LICENSES = PERMISSIVE_LICENSES | SHAREALIKE_LICENSES | SOURCE_AVAILABLE_LICENSES
-DATASET_LICENSES = frozenset({"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "ODC-By-1.0"}) | COPYLEFT_LICENSES
+DATASET_LICENSES = frozenset({"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "ODC-By-1.0", "LicenseRef-YouTubeTitles"}) | COPYLEFT_LICENSES
 SHAREALIKE_DATASET_LICENSES = frozenset({"CC-BY-SA-4.0"}) | COPYLEFT_LICENSES
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
