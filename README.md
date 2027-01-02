@@ -14,7 +14,7 @@ Each model is 302,912 parameters (~1.2 MB fp32), runs on CPU, and learns the sur
 | `bible300k` | King James Bible, 4.24 MB | 302,912 | 128 bytes | Trained 2,000 steps, val loss 1.2147; release `bible300k-v1` |
 | `rfc300k` | 988 IETF RFCs (9001–10107), 49.0 MB | 302,912 | 128 bytes | Trained 8,000 steps, val loss 1.1992; release `rfc300k-v1` |
 | `kernelcommits300k` | Linux kernel commit messages, 42.0 MB | 302,912 | 128 bytes | Trained 8,000 steps, val loss 1.3464; release `kernelcommits300k-v1` |
-| `clickbait300k` | 176,654 English YouTube clickbait titles, 9.4 MB | 302,912 | 128 bytes | Dataset ready, training pending |
+| `clickbait300k` | 176,654 English YouTube clickbait titles, 9.4 MB | 302,912 | 128 bytes | Trained 5,000 steps, val loss 1.7641; release `clickbait300k-v1` |
 
 All seven use the same architecture: byte vocab 256, 6 layers, dim 64, hidden 184, 8 heads with 4 KV heads, RoPE, RMSNorm, SwiGLU, tied embeddings. Training: batch 32, seq 128; 8,000 steps (2,000 for bible300k, 5,000 for clickbait300k).
 
@@ -96,7 +96,7 @@ Validator rules (`src/microscopicmodels/manifest.py`):
 
 ## Releases
 
-Model weights are published as GitHub Releases (`licenses300k-v1`, `cve300k-v1`, `se300k-v1`, `bible300k-v1`, `rfc300k-v1`, `kernelcommits300k-v1`). Each release has a single asset:
+Model weights are published as GitHub Releases (`licenses300k-v1`, `cve300k-v1`, `se300k-v1`, `bible300k-v1`, `rfc300k-v1`, `kernelcommits300k-v1`, `clickbait300k-v1`). Each release has a single asset:
 
 - `<model>-model.pt` — PyTorch checkpoint (GitHub displays the asset digest automatically)
 
