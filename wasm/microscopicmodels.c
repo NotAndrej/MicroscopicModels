@@ -652,7 +652,12 @@ EXPORT int mm_generate(int prompt_len, int max_new_tokens, u32 seed, f32 tempera
           line_end = n_tokens >= 4 && output_buf[n_tokens - 1] == '\n' && output_buf[n_tokens - 2] == '\n';
           content_len = n_tokens - 2;
         }
-        if (line_end) {
+        if (stop_mode == 7) {
+          if (output_buf[n_tokens - 1] == '\n') {
+            last_good_para = n_tokens;
+            stop_early = 1;
+          }
+        } else if (line_end) {
           int signoff_done = stop_mode == 6 && gen_len >= 120 &&
               contains_str(output_buf, base_len, n_tokens, "Signed-off-by", 13);
           int sentence_done = ends_sentence(output_buf, content_len);

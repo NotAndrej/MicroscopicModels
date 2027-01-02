@@ -5,13 +5,13 @@ const modelCache = new Map();
 
 const MAX_NEW_TOKENS = 10000;
 const TOP_P = 0.9;
-const STOP_MODES = { cve300k: 2, licenses300k: 1, se300k: 3, bible300k: 4, rfc300k: 5, kernelcommits300k: 6 };
+const STOP_MODES = { cve300k: 2, licenses300k: 1, se300k: 3, bible300k: 4, rfc300k: 5, kernelcommits300k: 6, clickbait300k: 7 };
 
 async function initWasm() {
   if (!wasmPromise) {
     wasmPromise = (async () => {
       const url = new URL('./wasm/microscopicmodels.wasm', self.location);
-      url.searchParams.set('v', '20270101-7');
+      url.searchParams.set('v', '20270102-1');
       const response = await fetch(url, { cache: 'no-store' });
       if (!response.ok) throw new Error(`Failed to load WASM (${response.status})`);
       const imports = {
